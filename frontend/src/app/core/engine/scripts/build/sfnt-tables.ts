@@ -1,8 +1,9 @@
 import { brotliDecompressSync, inflateSync } from 'node:zlib';
 
-/** Lettura delle tabelle di un file di font (TTF/OTF, WOFF, WOFF2) per il calcolo del fallback CSS anti-CLS
- *  (`font-fallback-metrics.ts`, a build-time): head, hhea e OS/2, letti senza dipendenze native. Le og:image non ne hanno
- *  bisogno, misurano col motore che le disegna (`server/canvas-fonts.ts`). */
+/** Lettura delle tabelle di un file di font (TTF/OTF, WOFF, WOFF2), senza dipendenze native: head, hhea e OS/2 per il
+ *  fallback CSS anti-CLS (`font-fallback-metrics.ts`, a build-time), name e OS/2 per l'identità di un file
+ *  (`fontIdentity`, controllo dei `SystemFont` nel build dell'immagine). Le og:image non ne hanno bisogno, misurano col
+ *  motore che le disegna (`server/canvas-fonts.ts`). */
 
 /** Tabelle decompresse: il buffer e l'offset di ciascuna tabella al suo interno. Le tabelle trasformate di WOFF2
  *  (glyf, loca, hmtx) restano nella forma trasformata: qui servono solo head, hhea e OS/2, che non lo sono mai. */
@@ -79,3 +80,39 @@ export function readTables(b: Buffer): FontTables {
     return { b, table };
 }
 
+
+/** Ciò che un file di font dice di sé: famiglia, peso e stile. */
+export interface FontIdentity {
+    family: string;
+    weight: number;
+    italic: boolean;
+}
+
+/** Famiglia (name: la tipografica, nameID 16, o quella di base, nameID 1; voce Windows in UTF-16 o Mac in Latin-1),
+ *  peso (OS/2.usWeightClass) e corsivo (OS/2.fsSelection italic o oblique, o head.macStyle italic). */
+export function fontIdentity({ b, table }: FontTables): FontIdentity {
+    const name = table['name'];
+    if (name === undefined) throw new Error('tabella name assente');
+    const count = b.readUInt16BE(name + 2);
+    const strings = name + b.readUInt16BE(name + 4);
+    const found = new Map<number, string>();
+    for (let i = 0; i < count; i++) {
+        const rec = name + 6 + i * 12;
+        const platform = b.readUInt16BE(rec), nameId = b.readUInt16BE(rec + 6);
+        if ((nameId !== 1 && nameId !== 16) || (platform !== 3 && platform !== 1)) continue;
+        const raw = b.subarray(strings + b.readUInt16BE(rec + 10), strings + b.readUInt16BE(rec + 10) + b.readUInt16BE(rec + 8));
+        const text = platform === 3 ? Buffer.from(raw).swap16().toString('utf16le') : raw.toString('latin1');
+        if (platform === 3 || !found.has(nameId)) found.set(nameId, text);
+    }
+    const family = found.get(16) ?? found.get(1);
+    if (!family) throw new Error('nome di famiglia assente');
+    const os2 = table['OS/2'];
+    const head = table['head'];
+    const fsSelection = os2 === undefined ? 0 : b.readUInt16BE(os2 + 62);
+    const macStyle = head === undefined ? 0 : b.readUInt16BE(head + 44);
+    return {
+        family,
+        weight: os2 === undefined ? 400 : b.readUInt16BE(os2 + 4),
+        italic: (fsSelection & 0x0201) !== 0 || (macStyle & 0x2) !== 0,
+    };
+}
