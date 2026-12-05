@@ -1,30 +1,42 @@
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { ImgBuilderService, TextBlockSpec } from '../services/img-builder.service';
-import { FontMetrics } from '../services/font-metrics';
-import { loadServerFontMetrics } from './server-font-metrics';
-import { serverStackForChoice } from './custom-font-detect';
+import { paintOps, type DrawContext, type DrawOp, type MeasureFn } from '../services/img-draw';
+import { canvasFontFor, canvasMeasureFor, registerCanvasFonts } from './canvas-fonts';
+import { customFontFacePath } from './font-paths';
 import { ContestoSito } from '../../../site';
-import { escapeXml } from '../utils/html-escape';
-import { choiceKey, SystemFont, type FontChoice } from '../font-system';
+import { SystemFont, type FontChoice } from '../font-system';
 
-// Lato server le metriche vengono dai font reali installati (fallback alle tabelle se non leggibili).
-FontMetrics.configure(loadServerFontMetrics);
+/** Un'immagine da disegnare sotto il testo (la favicon della card testuale): byte del file e riquadro. */
+export interface PreviewImage {
+    data: Buffer;
+    x: number;
+    y: number;
+    size: number;
+}
 
-interface PreviewSvgOptions {
+/** Pixel RGBA non premoltiplicati di un'anteprima disegnata: sharp li compone e li codifica (`raw`). */
+export interface RawPreview {
+    data: Buffer;
+    width: number;
+    height: number;
+}
+
+interface PreviewCardOptions {
     /** Titolo principale della preview. */
     title: string;
     /** Subline opzionale su riga singola (troncata con ellissi se eccede). */
     subtitle?: string | null;
-    /** Colore di sfondo dell'intera immagine SVG. */
+    /** Colore di sfondo dell'intera card. */
     bgColor: string;
-    /** Favicon/logo opzionale codificato come data URL SVG/PNG. */
-    faviconDataUrl?: string;
+    /** La card ha la favicon in alto a sinistra? Il riquadro lo dà `buildPreview` (`favicon`). */
+    hasFavicon?: boolean;
     /** Colore principale del testo. */
     textColor?: string;
-    /** Larghezza canvas SVG finale. */
+    /** Larghezza della card. */
     width?: number;
-    /** Altezza canvas SVG finale. */
+    /** Altezza della card. */
     height?: number;
-    /** Font dei testi: disegna l'SVG ed è quello con cui si misura. Default il font del sito. */
+    /** Font dei testi: disegna la card ed è quello con cui si misura. Default il font del sito. */
     font?: FontChoice;
     /** Font-size del titolo principale. */
     titleFontSize?: number;
@@ -39,9 +51,9 @@ interface PreviewSvgOptions {
 }
 
 interface TitleBadgeOptions {
-    /** Larghezza del canvas SVG di output (deve combaciare con la cover OG). */
+    /** Larghezza del livello del badge (deve combaciare con la cover OG). */
     canvasW: number;
-    /** Altezza del canvas SVG di output. */
+    /** Altezza del livello del badge. */
     canvasH: number;
     /** X del bordo sinistro del badge (di solito a destra dell'icona favicon). */
     anchorLeft: number;
@@ -109,7 +121,7 @@ export class PreviewBuilder {
 
     /** Versione dell'impaginazione: entra nella chiave della cache delle anteprime, così un cambio di layout non resta
      *  nascosto dietro le immagini già generate (anche fra due riavvii della stessa versione, quando la cache resta). */
-    static readonly LAYOUT_VERSION = 3;
+    static readonly LAYOUT_VERSION = 4;
 
     // --- Limiti righe (anti-overflow verticale) ---
     /** Max righe del titolo nella preview testuale. */
@@ -121,7 +133,7 @@ export class PreviewBuilder {
     static readonly MAX_BADGE_LINES = 3;
 
     // =========================================================
-    // LOGICA PREVIEW SVG
+    // CARD TESTUALE
     // =========================================================
 
     /** Il font del sito (`font.principale`), o Liberation se il design system non ne sceglie uno. */
@@ -129,27 +141,42 @@ export class PreviewBuilder {
         return ContestoSito.config.aspetto.font.principale ?? SystemFont.Liberation;
     }
 
-    /** Misura nel font `font`: lo stesso che disegna il testo, o il testo esce dal suo contenitore. */
-    private static measureIn(font: FontChoice): (text: string, fontSizePx: number, bold: boolean) => number {
-        const key = choiceKey(font);
-        return (text, fontSizePx, bold) => FontMetrics.measure(text, fontSizePx, bold, key);
+    /** Misura nel font `font`, col motore che poi disegna: il testo misurato è quello che si vede. */
+    private static measureIn(font: FontChoice): MeasureFn {
+        PreviewBuilder.ensureFonts();
+        return canvasMeasureFor(font);
+    }
+
+    /** I font delle og:image, registrati alla prima anteprima se l'avvio non l'ha già fatto (`server.ts` li registra e
+     *  ne controlla l'esito prima di ascoltare; in sviluppo con `ng serve` il server non passa di lì). */
+    static ensureFonts(): ReturnType<typeof registerCanvasFonts> {
+        return registerCanvasFonts(ContestoSito.config.customFontsCatalog, customFontFacePath);
+    }
+
+    /** Disegna `ops` (sopra `images`) su un canvas `width`×`height` trasparente, nel font `font`, e ne restituisce i pixel. */
+    static async rasterize(width: number, height: number, ops: readonly DrawOp[], font: FontChoice, images: readonly PreviewImage[] = []): Promise<RawPreview> {
+        PreviewBuilder.ensureFonts();
+        const canvas = createCanvas(width, height);
+        const ctx = canvas.getContext('2d');
+        for (const image of images) ctx.drawImage(await loadImage(image.data), image.x, image.y, image.size, image.size);
+        paintOps(ctx as unknown as DrawContext, ops, canvasFontFor(font));
+        return { data: Buffer.from(ctx.getImageData(0, 0, width, height).data.buffer), width, height };
     }
 
     /** Risolve tutte le opzioni della preview applicando normalizzazione e fallback ai token del Design System. */
-    static resolvePreviewBuilder(opts: PreviewSvgOptions) {
+    static resolvePreviewBuilder(opts: PreviewCardOptions) {
         const font = opts.font ?? this.fontPrincipale();
         const textColor = opts.textColor ?? ImgBuilderService.getReadableTextColor(opts.bgColor);
         return {
             title: ImgBuilderService.normalizeWhitespace(opts.title),
             subtitle: ImgBuilderService.normalizeWhitespace(opts.subtitle ?? ''),
             bgColor: opts.bgColor,
-            faviconDataUrl: opts.faviconDataUrl ?? '',
+            hasFavicon: opts.hasFavicon ?? false,
             textColor,
             mutedTextColor: ImgBuilderService.mutedTextColor(textColor, opts.bgColor, this.OPACITY_TEXT_SECONDARY),
             width: Math.max(1, Math.ceil(opts.width ?? this.CANVAS_WIDTH)),
             height: Math.max(1, Math.ceil(opts.height ?? this.CANVAS_HEIGHT)),
             font,
-            fontFamily: serverStackForChoice(font),
             titleFontSize: opts.titleFontSize ?? this.FONT_PRIMARY,
             subtitleFontSize: opts.subtitleFontSize ?? this.FONT_SECONDARY,
             faviconSize: opts.faviconSize ?? this.FAVICON_SIZE,
@@ -158,23 +185,18 @@ export class PreviewBuilder {
         };
     }
 
-    /** Costruisce la preview SVG con favicon, titolo e subline opzionale. */
-    static buildPreview(opts: PreviewSvgOptions): { svg: string; width: number; height: number } {
+    /** Impagina la card testuale: favicon (il riquadro, da disegnare a parte), titolo e subline opzionale. */
+    static buildPreview(opts: PreviewCardOptions): { ops: DrawOp[]; width: number; height: number; favicon: { x: number; y: number; size: number } | null } {
         const r = this.resolvePreviewBuilder(opts);
 
         const margin = r.horizontalPadding;
         const leftX = margin;
         const maxWidthPx = r.width - margin * 2;
 
-        const esc = escapeXml;
-
-        const hasFavicon = r.faviconDataUrl.length > 0;
+        const hasFavicon = r.hasFavicon;
         const identityIconSize = hasFavicon ? r.faviconSize : 0;
 
         const identityGap = Math.round(r.titleFontSize * this.IDENTITY_GAP_RATIO);
-        const identityEl = hasFavicon
-            ? `<image href="${r.faviconDataUrl}" x="${leftX}" y="${margin}" width="${identityIconSize}" height="${identityIconSize}"/>`
-            : '';
         const contentTop = margin + (hasFavicon ? identityIconSize + identityGap : 0);
 
         // La subline si spezza prima del titolo: il suo spazio (righe vere, non il massimo) va tolto a quello del titolo.
@@ -202,43 +224,35 @@ export class PreviewBuilder {
             minScale: 1, measureFn: measure,
         }).blocks[0];
 
+        // Le righe hanno la linea di base a `fontSize` dalla cima del blocco, poi un passo di riga ciascuna.
         let topY = contentTop;
-
-        const titleTspans = titleFit.lines
-            .map((line, i) => `<tspan x="${leftX}" dy="${i === 0 ? 0 : titleFit.lineStep}">${esc(line)}</tspan>`)
-            .join('');
-
-        const titleEl =
-            `<text x="${leftX}" y="${topY + titleFit.fontSize}" font-family="${esc(r.fontFamily)}" font-size="${titleFit.fontSize}" font-weight="700" fill="${esc(r.textColor)}" text-anchor="start">${titleTspans}</text>`;
-
+        const ops: DrawOp[] = [{ kind: 'rect', x: 0, y: 0, w: r.width, h: r.height, fill: r.bgColor }];
+        titleFit.lines.forEach((line, i) => ops.push({
+            kind: 'text', x: leftX, y: topY + titleFit.fontSize + i * titleFit.lineStep, text: line, size: titleFit.fontSize,
+            weight: 700, color: r.textColor, align: 'left', baseline: 'alphabetic',
+        }));
         topY += titleFit.blockHeight;
 
-        let subtitleEl = '';
         if (hasSubtitle) {
             topY += subtitleGap;
-            const subtitleTspans = subtitleLines
-                .map((line, i) => `<tspan x="${leftX}" dy="${i === 0 ? 0 : subtitleLineStep}">${esc(line)}</tspan>`)
-                .join('');
-            subtitleEl =
-                `<text x="${leftX}" y="${topY + r.subtitleFontSize}" font-family="${esc(r.fontFamily)}" font-size="${r.subtitleFontSize}" font-weight="400" fill="${esc(r.mutedTextColor)}" text-anchor="start">${subtitleTspans}</text>`;
+            subtitleLines.forEach((line, i) => ops.push({
+                kind: 'text', x: leftX, y: topY + r.subtitleFontSize + i * subtitleLineStep, text: line, size: r.subtitleFontSize,
+                weight: 400, color: r.mutedTextColor, align: 'left', baseline: 'alphabetic',
+            }));
         }
 
-        const svg =
-            `<?xml version="1.0" encoding="UTF-8"?>` +
-            `<svg xmlns="http://www.w3.org/2000/svg" width="${r.width}" height="${r.height}" viewBox="0 0 ${r.width} ${r.height}">` +
-            `<rect width="${r.width}" height="${r.height}" fill="${esc(r.bgColor)}"/>` +
-            identityEl + titleEl + subtitleEl +
-            `</svg>`;
-
-        return { svg, width: r.width, height: r.height };
+        return {
+            ops, width: r.width, height: r.height,
+            favicon: hasFavicon ? { x: leftX, y: margin, size: identityIconSize } : null,
+        };
     }
 
     // =========================================================
-    // LOGICA BADGE SVG
+    // BADGE SOPRA L'IMMAGINE
     // =========================================================
 
-    /** Costruisce il pill/badge SVG sopra l'immagine. */
-    static buildTitleBadge(opts: TitleBadgeOptions): string {
+    /** Impagina il pill/badge del titolo sopra l'immagine. */
+    static buildTitleBadge(opts: TitleBadgeOptions): DrawOp[] {
         const fontSize = opts.fontSize ?? this.FONT_PRIMARY;
         const font = opts.font ?? this.fontPrincipale();
         const pill = ImgBuilderService.buildPill({
@@ -250,7 +264,6 @@ export class PreviewBuilder {
             anchorCenterY: opts.anchorCenterY,
             fontSize,
             subtitleFontSize: opts.subtitleFontSize,
-            fontFamily: serverStackForChoice(font),
             lineHeight: this.LINE_HEIGHT,
             maxLines: this.MAX_BADGE_LINES,
             hPadL: opts.hPadL,
@@ -260,9 +273,6 @@ export class PreviewBuilder {
             measureFn: this.measureIn(font),
         });
 
-        return `<?xml version="1.0" encoding="UTF-8"?>` +
-            `<svg xmlns="http://www.w3.org/2000/svg" width="${opts.canvasW}" height="${opts.canvasH}">` +
-            pill.svg +
-            `</svg>`;
+        return pill.ops;
     }
 }

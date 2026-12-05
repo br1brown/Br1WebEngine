@@ -1,7 +1,7 @@
 /** Font System (Engine): catalogo, tipi, risoluzione. La scelta vive nel design system attivo
  *  (`DesignSystemPreset.font.principale`/`font.aggiuntivi`), non in un file a parte. Un solo meccanismo per
- *  ogni font: `FontChoice` è sempre self-hosted via @font-face, stesso file che il rendering
- *  server delle OG image usa per nome via fontconfig. */
+ *  ogni font: `FontChoice` è sempre self-hosted via @font-face, e le og:image disegnano lo stesso file, registrato
+ *  dal server per quello che è (`server/canvas-fonts.ts`), non cercato per nome. */
 
 /** Percorso radice dei font di sistema nel container, installati da `apk add font-roboto font-noto font-liberation font-dejavu font-opensans font-jetbrains-mono` (Dockerfile). Verificato contro il contenuto reale dei pacchetti Alpine, non un percorso indovinato. */
 const FONTS_ROOT = '/usr/share/fonts';
@@ -23,6 +23,10 @@ export enum SystemFont {
 
 const SYSTEM_FONT_VALUES: ReadonlySet<string> = new Set(Object.values(SystemFont));
 
+/** Il font emoji a colori del container (pacchetto Alpine `font-noto-emoji`): ultimo dello stack di ogni og:image, dopo il
+ *  ripiego testuale (prima, le cifre diventerebbero emoji). Verificato dal build come i file di `SYSTEM_FONTS`. */
+export const EMOJI_FONT_FILE = `${FONTS_ROOT}/noto/NotoColorEmoji.ttf`;
+
 /** True se `key` è una voce del catalogo di sistema — altrimenti è la `key` di un `CustomFontDef`
  *  di progetto (risolta da un `FontChoice` con `choiceKey()`, sotto). Un solo controllo, usato
  *  ovunque serva distinguere i due casi (risoluzione, metriche, endpoint). */
@@ -40,10 +44,10 @@ export interface SystemFontFace {
     style: 'normal' | 'italic';
 }
 
-/** Definizione completa di un font di sistema: nome CSS/fontconfig, famiglia generica di
+/** Definizione completa di un font di sistema: nome CSS, famiglia generica di
  *  fallback, e le 4 varianti regular/bold/italic/bold-italic (tutte presenti per queste 11 voci). */
 export interface SystemFontDef {
-    /** Nome CSS della font-family, uguale al nome che fontconfig risolve lato server. */
+    /** Nome CSS della font-family (`@font-face` nel browser). */
     family: string;
     generic: 'sans-serif' | 'serif' | 'monospace';
     faces: readonly [regular: SystemFontFace, bold: SystemFontFace, italic: SystemFontFace, boldItalic: SystemFontFace];
@@ -51,8 +55,7 @@ export interface SystemFontDef {
 
 /** Il catalogo. Percorsi verificati contro il contenuto reale dei pacchetti Alpine (non
  *  indovinati) — vedi nota di testa. Aggiungerne uno: una voce qui + l'installazione nel
- *  Dockerfile (`apk add`) + rigenerare le metriche di fallback (`services/font-metrics.ts`,
- *  derivabili dai file reali, vedi commento lì). */
+ *  Dockerfile (`apk add`, `FONT_PACKAGES`): il build lo verifica (`scripts/checks/system-fonts-installed.ts`). */
 export const SYSTEM_FONTS: Record<SystemFont, SystemFontDef> = {
     [SystemFont.Roboto]: {
         family: 'Roboto', generic: 'sans-serif',
@@ -168,36 +171,14 @@ const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji"';
 const stack = (families: string, generic: 'sans-serif' | 'serif' | 'monospace' = 'sans-serif'): string =>
     `${families}, ${generic}, ${EMOJI}`;
 
-/** Stack CSS per il rendering SERVER (Sharp+librsvg via fontconfig/Pango).
- *  Omette volontariamente le emoji: se fontconfig risolve i nomi "Apple/Segoe Emoji"
- *  in un font Linux reale (es. Noto Color Emoji), Pango dirotta spesso le cifre normali
- *  sui glifi keycap di quel font, corrompendo visivamente il testo delle immagini OG. */
-const stackServer = (families: string, generic: 'sans-serif' | 'serif' | 'monospace' = 'sans-serif'): string =>
-    `${families}, ${generic}`;
-
 /** Stack CSS di un `SystemFont` — stessa risoluzione usata internamente da `resolveFonts()`, ma
  *  per un consumer che vuole UN font specifico invece del font attivo del design system
  *  (es. `ImgBuildOptions.fontFamily`, `img-builder.service.ts`: un'immagine generata può chiedere
- *  esplicitamente un font diverso da quello del sito). Solo BROWSER (canvas/SVG lato client): per
- *  il rendering server vedi `systemFontServerStack`. */
+ *  esplicitamente un font diverso da quello del sito). Solo BROWSER: le og:image del server registrano i file
+ *  (`server/canvas-fonts.ts`). */
 export function systemFontWebStack(key: SystemFont): string {
     const def = SYSTEM_FONTS[key];
     return stack(`"${def.family}"`, def.generic);
-}
-
-/** Come `systemFontWebStack`, ma per il rendering SERVER (fontconfig/Pango) — vedi `stackServer`.
- *  Usata da `custom-font-detect.ts` per costruire lo stack server di un `SystemFont`. */
-export function systemFontServerStack(key: SystemFont): string {
-    const def = SYSTEM_FONTS[key];
-    return stackServer(`"${def.family}"`, def.generic);
-}
-
-/** Stack CSS per il rendering SERVER (fontconfig/Pango, vedi `stackServer`) di una `family` di font
- *  custom arbitraria: generic-family neutro `sans-serif`, nessun `generic` dichiarabile per un font
- *  custom (stessa scelta di `familyAndGenericFor` sotto). Usata da `custom-font-detect.ts` per
- *  QUALUNQUE `CustomFontDef`, non solo quello attivo del sito. */
-export function customFontServerFamilyStack(family: string): string {
-    return stackServer(`"${family}"`, 'sans-serif');
 }
 
 /** Stack dei font dell'OS del visitatore — nessun self-hosting, nessuna opinione: quello che l'OS
@@ -211,7 +192,7 @@ const SYSTEM_UI_STACK = stack('system-ui, "Segoe UI", Arial');
 export const CUSTOM_FONT_KEY_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
 /** Una variante di un font caricato dal progetto — file nella cartella `fonts/` (accanto a
- *  `global-settings.json`), risolto a percorso assoluto da `custom-font-detect.ts`. */
+ *  `global-settings.json`), risolto a percorso assoluto da `server/font-paths.ts`. */
 export interface CustomFontFace {
     /** Nome del file nella cartella `fonts/` (es. 'Marlboro.woff2'). */
     file: string;
@@ -226,15 +207,13 @@ export interface CustomFontDef {
     key: string;
     /** Nome CSS della font-family. */
     family: string;
-    /** Almeno una faccia (di solito la sola regular — browser e fontconfig sintetizzano bold/italic
-     *  mancanti). Pesi/stili duplicati non hanno senso, ma non sono validati: nel browser vince
-     *  l'ultima `@font-face` duplicata, lato server (metriche og, `fc-scan`) la prima (`closestFace`). */
+    /** Almeno una faccia (di solito la sola regular: browser e og:image sintetizzano grassetto e corsivo
+     *  mancanti). Un peso e uno stile hanno un file solo (validato). */
     faces: readonly CustomFontFace[];
 }
 
 /** La faccia di `faces` più vicina al peso `weight` fra quelle a stile normale (fra tutte, se
- *  nessuna è normale; a parità vince la prima): quella che fontconfig usa per disegnare quel peso.
- *  `undefined` solo su lista vuota. */
+ *  nessuna è normale; a parità vince la prima). `undefined` solo su lista vuota. */
 export function closestFace<F extends { weight: number; style: 'normal' | 'italic' }>(faces: readonly F[], weight: number): F | undefined {
     const normal = faces.filter(f => f.style === 'normal');
     let best: F | undefined;
@@ -308,20 +287,11 @@ export interface AppFontConfig {
     aggiuntivi?: readonly FontChoice[];
 }
 
-/** Output di `resolveFonts`: quello che i consumer (AppearanceService, server.ts, PreviewBuilder,
- *  font-metrics) leggono davvero — mai il catalogo o `AppFontConfig` direttamente. */
+/** Output di `resolveFonts`: quello che i consumer (AppearanceService, server.ts, ImgBuilderService) leggono
+ *  davvero — mai il catalogo o `AppFontConfig` direttamente. */
 export interface ResolvedFonts {
     /** Stack CSS per il browser (`--fontFamily`) — l'unico font del sito, corpo E titoli. */
     webStack: string;
-    /** Stack CSS per le immagini OG (`PreviewBuilder`, fontconfig/Pango via Sharp+librsvg) — MAI il
-     *  fallback emoji di `webStack` (vedi `stackServer`). Per un `SystemFont` è lo stesso file
-     *  fisico di `webStack`, risolto per nome via fontconfig; per un font custom è la `family`
-     *  dichiarata (`custom-font-detect.ts` la corregge se necessario col nome che fontconfig userà
-     *  davvero per il file). */
-    serverStack: string;
-    /** Key del font attivo, per le metriche server: il valore di `SystemFont`, o `.key` del
-     *  `CustomFontDef` attivo (`choiceKey()` di `font.principale`). */
-    serverKey: string;
     /** Sorgenti `@font-face` da iniettare: il font attivo PIÙ ogni voce di `font.aggiuntivi`
      *  registrata — anche quelle non scelte come font del sito, per restare raggiungibili da SCSS
      *  di progetto (vedi `customFontVars`). Deduplicate per chiave. Vuoto solo se non c'è alcuna
@@ -373,7 +343,7 @@ function familyAndGenericFor(
 }
 
 /** Risolve `AppFontConfig` nel font effettivo. Pura: nessun accesso al filesystem — che i file
- *  dichiarati esistano davvero è compito del layer server (`custom-font-detect.ts`/
+ *  dichiarati esistano davvero è compito del layer server (`canvas-fonts.ts`, che li registra all'avvio, e
  *  `system-font.ts`, con `fileExists` a runtime, non a costruzione). */
 export function resolveFonts(config: AppFontConfig): ResolvedFonts {
     const aggiuntivi = config.aggiuntivi ?? [];
@@ -393,11 +363,6 @@ export function resolveFonts(config: AppFontConfig): ResolvedFonts {
 
     const resolved = familyAndGenericFor(defaultKey, customByKey);
     const webStack = resolved ? stack(`"${resolved.family}"`, resolved.generic) : SYSTEM_UI_STACK;
-    // Mai riusare webStack per il server: porterebbe con sé il fallback emoji, che su Sharp/librsvg
-    // corrompe le cifre (vedi commento di `stackServer`). "system-ui" non è comunque un nome
-    // fontconfig valido: nessun `font.principale` configurato → stesso fallback di systemUiFonts() sotto.
-    const serverStack = resolved ? stackServer(`"${resolved.family}"`, resolved.generic) : stackServer('"Liberation Sans"');
-
     // fontFaces: il font scelto, PIÙ ogni `font.aggiuntivi` registrato (SystemFont o custom) — anche le
     // voci "secondarie" mai scelte come font del sito restano servite e raggiungibili da SCSS
     // (customFontVars sotto). Dedup per key: la stessa chiave non compare due volte.
@@ -413,8 +378,6 @@ export function resolveFonts(config: AppFontConfig): ResolvedFonts {
 
     return {
         webStack,
-        serverStack,
-        serverKey: defaultKey,
         fontFaces,
         customFontVars: aggiuntivi.map(addonVar),
     };
@@ -432,8 +395,6 @@ function systemUiFonts(aggiuntivi: readonly FontChoice[] = []): ResolvedFonts {
     const fontFaces = aggiuntivi.flatMap(c => facesFor(choiceKey(c), customByKey));
     return {
         webStack: SYSTEM_UI_STACK,
-        serverStack: stackServer('"Liberation Sans"'),
-        serverKey: SystemFont.Liberation,
         fontFaces,
         customFontVars: aggiuntivi.map(addonVar),
     };

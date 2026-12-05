@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
-import { readTables } from '../../server/server-font-metrics';
+import { readTables } from './sfnt-tables';
 import { closestFace, SYSTEM_FONTS, SystemFont, type AppFontConfig } from '../../font-system';
-import { customFontFacePath } from '../../server/custom-font-detect';
+import { customFontFacePath } from '../../server/font-paths';
 
 /** Fallback font metric-compatibile (`size-adjust`/`ascent-override`/…): evita il salto di riga (CLS)
  *  quando il font self-hosted arriva dopo il fallback di `font-display: swap`. `null` se le tabelle
@@ -17,8 +17,7 @@ interface RawFontMetrics {
     xAvgCharWidth: number | null;
 }
 
-/** Legge head.unitsPerEm, hhea.ascender/descender/lineGap e OS/2.xAvgCharWidth — stesse tabelle e
- *  stessi offset di `server-font-metrics.ts` (verificati lì), qui senza hmtx/cmap: non serve
+/** Legge head.unitsPerEm, hhea.ascender/descender/lineGap e OS/2.xAvgCharWidth (`sfnt-tables.ts`): non serve
  *  l'advance per-glifo, solo i quattro numeri per il calcolo sotto. */
 function readRawMetrics(file: string): RawFontMetrics {
     const { b, table } = readTables(readFileSync(file));
@@ -58,7 +57,7 @@ function computeOverride(target: RawFontMetrics, fallback: RawFontMetrics): Font
     const descentOverride = Math.abs(target.descent) / adjustedEmSquare;
     const lineGapOverride = target.lineGap / adjustedEmSquare;
 
-    // Backstop di insensatezza (stesso spirito di assertSane in server-font-metrics.ts), non un
+    // Backstop di insensatezza, non un
     // filtro sul buon gusto tipografico: qualunque font reale sta ben dentro questi margini.
     if (!(sizeAdjust > 0.5 && sizeAdjust < 2)) return null;
     if (!(ascentOverride > 0.5 && ascentOverride < 1.3)) return null;

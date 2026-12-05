@@ -881,6 +881,20 @@ function checkCustomFontDef(name: string, fieldLabel: string, font: CustomFontDe
             throw new Error(`${path}.style=${JSON.stringify(face.style)} non valido: valori ammessi 'normal', 'italic'.`);
         }
     });
+    // Due file con lo stesso peso e stile: uno solo verrebbe usato (nel browser l'ultimo, nelle og:image il primo), e
+    // l'altro sparirebbe senza dirlo. Succede copiando i file `latin` e `latin-ext` di Google Fonts: va unito in un file.
+    const seen = new Map<string, string>();
+    for (const face of font.faces) {
+        const variant = `${face.weight} ${face.style}`;
+        const other = seen.get(variant);
+        if (other !== undefined) {
+            throw new Error(
+                `[DesignSystem] "${name}".${fieldLabel}["${font.key}"]: "${other}" e "${face.file}" sono entrambi peso ${face.weight} ` +
+                `stile ${face.style}. Ogni peso e stile vuole un file solo: se sono due parti dello stesso font (es. latin e latin-ext), unite in un file.`
+            );
+        }
+        seen.set(variant, face.file);
+    }
 }
 
 /** Un design system è una funzione, non un dato — stesso idioma di `pages: () => [...]` in site.ts. */

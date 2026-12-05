@@ -9,7 +9,7 @@ import { ImgBuilderService } from '../../services/img-builder.service';
 import { PreviewCrypto } from '../preview-crypto.server';
 import { PreviewBuilder } from '../preview-builder';
 import { choiceKey, SystemFont, type FontChoice } from '../../font-system';
-import { validateOgFontOverride } from '../custom-font-detect';
+import { validateOgFontOverride } from '../font-paths';
 import { cacheDir } from '../server-paths';
 import { resolveAssetPath } from '../asset-mapping';
 import { AssetHandler } from '../asset-handler';
@@ -38,8 +38,9 @@ function normalizeAndTruncate(text: string, max: number): string {
 }
 
 /** Versione delle anteprime con immagine: entra nella cache key, così un cambio nel modo di comporle
- *  (2: orientamento EXIF applicato; 3: badge misurato sul font davvero disegnato) non riusa le anteprime fatte prima. */
-const IMAGE_PREVIEW_VERSION = 3;
+ *  (2: orientamento EXIF applicato; 3: badge misurato sul font davvero disegnato; 4: badge disegnato dal canvas, coi font
+ *  registrati dai loro file ed emoji a colori) non riusa le anteprime fatte prima. */
+const IMAGE_PREVIEW_VERSION = 4;
 
 /** Nome di file dell'anteprima (`Content-Disposition: inline`): il titolo in forma di indirizzo, o «anteprima». */
 function previewFileName(title: string, ext: string): string {
@@ -142,7 +143,7 @@ async function resolveFavicon(): Promise<{ path: string | null; fingerprint: str
     return { path, fingerprint: path ? await fileFingerprint(path) : null };
 }
 
-/** Variante testuale: genera l'anteprima in SVG, nel font del sito o in quello di `og.testo`. PNG di serie; JPEG quando
+/** Variante testuale: disegna la card col canvas, nel font del sito o in quello di `og.testo`. PNG di serie; JPEG quando
  *  sostituisce un'anteprima con immagine, perché la pagina ha dichiarato `og:image:type` image/jpeg. */
 async function renderPreviewText(res: Response, title: string, subtitle: string, font: FontChoice, format: 'png' | 'jpg' = 'png'): Promise<void> {
     const { version } = ContestoSito.config;
@@ -156,13 +157,11 @@ async function renderPreviewText(res: Response, title: string, subtitle: string,
     const cacheFile = join(cacheDir, cacheKey);
 
     await ensureCachedImage(cacheFile, cacheKey, async (tmpFile) => {
-        let faviconDataUrl = '';
         const faviconPath = favicon.path;
-        if (faviconPath) {
-            faviconDataUrl = `data:image/png;base64,${(await readFile(faviconPath)).toString('base64')}`;
-        }
-        const { svg } = PreviewBuilder.buildPreview({ ...r, faviconDataUrl });
-        const raster = sharp(Buffer.from(svg, 'utf-8'));
+        const card = PreviewBuilder.buildPreview({ ...r, hasFavicon: !!faviconPath });
+        const images = faviconPath && card.favicon ? [{ data: await readFile(faviconPath), ...card.favicon }] : [];
+        const { data, width, height } = await PreviewBuilder.rasterize(card.width, card.height, card.ops, font, images);
+        const raster = sharp(data, { raw: { width, height, channels: 4 } });
         await (format === 'jpg' ? raster.jpeg({ quality: 90, mozjpeg: true }) : raster.png({ compressionLevel: 9 })).toFile(tmpFile);
     });
     // Rivalidata con l'ETag, che è la chiave e quindi contiene anche quell'impronta.
@@ -294,7 +293,7 @@ async function renderPreviewWithImage(
                     composites.push({ input: iconBuffer, left: iconLeft, top: iconTop });
                 }
                 if (normalizedTitle) {
-                    const badgeSvg = PreviewBuilder.buildTitleBadge({
+                    const badgeOps = PreviewBuilder.buildTitleBadge({
                         canvasW: OG_W,
                         canvasH: OG_H,
                         anchorLeft: iconLeft + iconSize + Math.round(iconSize * 0.20),
@@ -306,7 +305,8 @@ async function renderPreviewWithImage(
                         fontSize: 48,
                         font,
                     });
-                    composites.push({ input: Buffer.from(badgeSvg, 'utf-8'), left: 0, top: 0 });
+                    const badge = await PreviewBuilder.rasterize(OG_W, OG_H, badgeOps, font);
+                    composites.push({ input: badge.data, raw: { width: badge.width, height: badge.height, channels: 4 }, left: 0, top: 0 });
                 }
             }
 

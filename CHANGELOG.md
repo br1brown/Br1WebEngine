@@ -2,6 +2,23 @@
 
 Cosa cambia nel template tra una versione e l'altra. Per un figlio: cosa aspettarsi al merge dal template.
 
+### og:image disegnate con un canvas: WOFF2 senza conversioni, emoji a colori, immagini del browser nel font del sito
+
+- Il testo delle og:image non passa più da un SVG disegnato da sharp (librsvg, fontconfig), ma da un canvas 2D lato server (`@napi-rs/canvas`, Skia): lo stesso modello del canvas del browser. L'impaginazione produce operazioni di disegno e un solo pittore (`services/img-draw.ts`) le disegna sui due lati. sharp resta per la foto di sfondo, la composizione e la codifica.
+- I font si registrano dai loro file (`server/canvas-fonts.ts`): ogni faccia dei `SystemFont`, dei font custom del catalogo e del font emoji, col suo peso e stile come in una regola `@font-face`, sotto un nome interno (`br1-<key>`). TTF, OTF, WOFF e WOFF2, anche variabili, si aprono così come sono: la copia TTF all'avvio (voce precedente) non serve più, e sparisce con `woff2`, `fonts-to-ttf.mjs` e la configurazione fontconfig del container. Un omonimo installato non può più prendere il posto del font dichiarato.
+- Garanzia dei font: i `SystemFont` e il font emoji li registra già il build dell'immagine (`system-fonts-installed.ts`), e uno che non si apre ferma il build. I font custom li registra il server prima di ascoltare: nel container (`OG_FONTS_STRICT=1`, nel Dockerfile) una faccia assente o rotta ferma l'avvio con l'elenco; fuori dal container è una riga di avviso.
+- Misura: `measureText` del motore che disegna, nello stesso font. Sparisce il lettore di tabelle di larghezze (`server-font-metrics.ts`, `FONT_METRICS`) con le sue stime; resta, ridotto a `scripts/build/sfnt-tables.ts`, solo per le metriche del fallback anti-CLS. Grassetto e corsivo mancanti si sintetizzano come nel browser. Si va a capo e si tronca per grafemi, mai a metà di un'emoji composta.
+- Emoji a colori nelle og:image (bandiere, toni della pelle, sequenze composte): Noto Color Emoji (`font-noto-emoji`), ultimo nello stack dopo il font e il Liberation del suo genere.
+- Nel browser `ImgBuilderService` disegnava un SVG come immagine, e un SVG così non vede i `@font-face` della pagina: le immagini generate lato client usavano un font di sistema e il testo poteva uscire dal badge misurato nel font del sito. Ora disegna sul canvas dopo aver caricato i font (`document.fonts.load`).
+- Due facce con lo stesso peso e stile in un `CustomFontDef` ora fermano il build: una delle due spariva in silenzio (tipico: i file `latin` e `latin-ext` di Google Fonts, da unire in un file).
+
+Al merge
+- `frontend/fonts-to-ttf.mjs` è stato eliminato: accetta la cancellazione (scaffold). `FONTS_TTF_DIR` non serve più.
+- `package-lock.json` (condiviso): una dipendenza nuova, `@napi-rs/canvas`; in conflitto, `npm install` dopo il merge lo rigenera. `angular.json` la dichiara in `externalDependencies` (binario nativo, esbuild non lo impacchetta).
+- Cambi di API, se il progetto le usava (breaking): `FontMetrics`/`FONT_METRICS` (`services/font-metrics.ts`), `ResolvedFonts.serverStack`/`serverKey`, `systemFontServerStack`, `customFontServerFamilyStack` eliminati. In `ImgBuilderService` `PillResult.svg` e `buildCaption().svg` diventano `ops` (operazioni da disegnare con `paintOps`), `buildSvg` diventa `layoutPlain`, e `fontFamily` passa da `PillOptions`/`CaptionOptions` alle opzioni `*OverlayOptions`. Chi usa `[appImgRender]` o i metodi `build*Canvas` non deve cambiare niente.
+- Un `CustomFontDef` con due facce uguali (peso e stile) va corretto: il build lo dice.
+- L'immagine del frontend cresce di circa 40 MB (Skia e il font emoji). Le og:image si rigenerano da sole (`LAYOUT_VERSION` e `IMAGE_PREVIEW_VERSION` a 4).
+
 ### og:image: il font del sito arriva nell'immagine, e il testo non esce più dal badge
 
 - La libvips inclusa in sharp ha un FreeType che non apre WOFF né WOFF2: un font custom in quei formati non è mai arrivato nell'og:image, che ripiegava su un font di sistema (in genere Noto Sans). Ora il container, a ogni avvio, ne scrive una copia TTF in `/tmp/fonts-ttf` (`frontend/fonts-to-ttf.mjs`, lanciato da `docker-entrypoint.sh`: WOFF2 con `woff2_decompress` del pacchetto Alpine `woff2`, WOFF decompresso in Node), registrata in fontconfig: l'og:image usa il font del sito, e il sito continua a servire il WOFF2. Un font che non si converte resta com'è, con una riga nel log, e l'avvio non si ferma; un WOFF2 con accanto il suo TTF non si duplica. Fuori dal container (sviluppo) non c'è conversione, e l'immagine ripiega come prima.

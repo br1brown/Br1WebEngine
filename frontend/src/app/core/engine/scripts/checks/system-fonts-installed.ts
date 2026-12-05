@@ -1,36 +1,23 @@
-/** Verifica che OGNI faccia di OGNI voce di `SYSTEM_FONTS` esista su disco — unico modo genuino di
- *  sapere se i pacchetti Alpine del Dockerfile (`apk add ... $FONT_PACKAGES`) coprono per intero
- *  l'enum `SystemFont`. Un fallimento qui è quasi sempre un font aggiunto senza aggiornare
- *  `FONT_PACKAGES`, o un pacchetto che ha cambiato nome/percorso da una release all'altra. Uso: tsx
- *  system-fonts-installed.ts, invocato dal Dockerfile (RUN, stage di build) — fallisce sempre fuori
- *  dal container per definizione, di proposito non cablato nel gate "frontend" bare in CI. */
-import { SystemFont, SYSTEM_FONTS } from '../../font-system';
-import { existsSync } from 'node:fs';
+/** Verifica che OGNI faccia di OGNI voce di `SYSTEM_FONTS`, e il font emoji (`EMOJI_FONT_FILE`), si registri nel motore
+ *  che disegna le og:image (`server/canvas-fonts.ts`, @napi-rs/canvas): non basta che il file esista, deve aprirsi come
+ *  font. È la garanzia di contratto dei `SystemFont`: un fallimento qui è quasi sempre un font aggiunto senza aggiornare
+ *  `FONT_PACKAGES` nel Dockerfile, o un pacchetto Alpine che ha cambiato nome o percorso da una release all'altra. Uso:
+ *  tsx system-fonts-installed.ts, invocato dal Dockerfile (RUN, stage di build) — fallisce sempre fuori dal container per
+ *  definizione, di proposito non cablato nel gate "frontend" bare in CI. I font custom del progetto non sono qui: arrivano
+ *  col volume `fonts/` all'avvio, e li verifica il server prima di ascoltare (`OG_FONTS_STRICT`). */
+import { SystemFont } from '../../font-system';
+import { registerCanvasFonts } from '../../server/canvas-fonts';
 
-let failures = 0;
-let checked = 0;
-function fail(message: string): void {
-    console.error(`[system-fonts-check] ${message}`);
-    failures++;
-}
+const { registered, failures } = registerCanvasFonts([], file => file);
 
-for (const key of Object.values(SystemFont)) {
-    const def = SYSTEM_FONTS[key];
-    def.faces.forEach((face, index) => {
-        checked++;
-        if (!existsSync(face.file)) {
-            fail(`SystemFont.${key}, faccia #${index} (${face.weight} ${face.style}): file assente — ${face.file}`);
-        }
-    });
-}
-
-if (failures > 0) {
+if (failures.length > 0) {
+    for (const line of failures) console.error(`[system-fonts-check] ${line}`);
     console.error(
-        `[system-fonts-check] ${failures}/${checked} facce mancanti — i pacchetti Alpine installati ` +
-        `(FONT_PACKAGES nel Dockerfile) non coprono per intero SYSTEM_FONTS. Aggiorna FONT_PACKAGES, ` +
-        `o se il percorso di un pacchetto è cambiato aggiorna SYSTEM_FONTS in font-system.ts.`
+        `[system-fonts-check] ${failures.length}/${registered + failures.length} facce non registrate — i pacchetti Alpine ` +
+        `installati (FONT_PACKAGES nel Dockerfile, più font-noto-emoji) non coprono per intero SYSTEM_FONTS. Aggiorna ` +
+        `FONT_PACKAGES, o se il percorso di un pacchetto è cambiato aggiorna SYSTEM_FONTS o EMOJI_FONT_FILE in font-system.ts.`
     );
     process.exit(1);
 }
 
-console.log(`[system-fonts-check] OK — ${checked} facce su ${Object.values(SystemFont).length} SystemFont, tutte presenti su disco`);
+console.log(`[system-fonts-check] OK — ${registered} facce (${Object.values(SystemFont).length} SystemFont e il font emoji), tutte registrate`);

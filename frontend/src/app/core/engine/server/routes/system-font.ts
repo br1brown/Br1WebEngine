@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { extname } from 'node:path';
 import { isSystemFont, SYSTEM_FONTS } from '../../font-system';
 import { ContestoSito } from '../../../../site';
-import { customFontFacePath } from '../custom-font-detect';
+import { customFontFacePath } from '../font-paths';
 
 /** MIME per le estensioni font di progetto ammesse (gli 11 di `SYSTEM_FONTS` sono sempre `.ttf`,
  *  noto a priori — questa mappa serve solo ai font custom (`font.principale` o `font.aggiuntivi`), che un

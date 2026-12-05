@@ -2,10 +2,11 @@ import { Injectable, inject } from '@angular/core';
 import { AppearanceService } from './appearance.service';
 import { SystemFont, systemFontWebStack } from '../font-system';
 import { ContestoSito } from '../../../site';
-import { escapeXml } from '../utils/html-escape';
+import { cssFont, measureWith, paintOps, type DrawOp, type MeasureFn } from './img-draw';
 import { injectIsBrowser } from '../utils/platform';
 
-/** Servizio di generazione immagini PNG/SVG a partire da testo (supporto browser e SSR). */
+/** Servizio di generazione immagini a partire da testo: l'impaginazione (statica, pura, usata anche dal server per le
+ *  og:image) produce operazioni di disegno (`img-draw.ts`), che un solo pittore disegna su un canvas 2D. */
 
 // ─── Tipi pubblici ────────────────────────────────────────────────────────────
 
@@ -38,12 +39,12 @@ export interface ImgBuildOptions {
     maxLines?: number;
 }
 
-/** Opzioni risolte con tutti i campi obbligatori per buildSvg. */
+/** Opzioni risolte con tutti i campi obbligatori per layoutPlain. */
 export interface ImgBuildResolved {
     bgColor: string;
     textColor: string;
     fontSize: number;
-    /** Stack font completo pronto per CSS/SVG, es. 'Arial, sans-serif, "Apple Color Emoji"'. */
+    /** Stack font completo pronto per `ctx.font`, es. 'Arial, sans-serif, "Apple Color Emoji"'. */
     fontFamily: string;
     ratio: '4:3' | '16:9' | '1:1' | '9:16';
     maxWidth: number;
@@ -90,7 +91,7 @@ export interface FitOptions {
     /** Passo di riduzione della scala a ogni tentativo. Default: 0.05. */
     step?: number;
     /** Misura size-aware della larghezza. Default: stima `text.length · fontSize · 0.55`. */
-    measureFn?: (text: string, fontSizePx: number, bold: boolean) => number;
+    measureFn?: MeasureFn;
 }
 
 /** Esito complessivo del fit di uno o più blocchi entro un'altezza disponibile. */
@@ -127,8 +128,6 @@ export interface PillOptions {
     fontSize?: number;
     /** Font-size della subline. Default: ~55% di fontSize. */
     subtitleFontSize?: number;
-    /** Font-family. Default: webStack risolto. */
-    fontFamily?: string;
     /** Moltiplicatore line-height del testo principale. Default: 1.3. */
     lineHeight?: number;
     /** Max righe del testo principale prima del troncamento. Default: 3. */
@@ -141,14 +140,14 @@ export interface PillOptions {
     vPad?: number;
     /** Opacità di riempimento del pill. Default: 1. */
     fillOpacity?: number;
-    /** Funzione di misura della larghezza del testo. */
-    measureFn?: (text: string, fontSizePx: number, bold: boolean) => number;
+    /** Funzione di misura della larghezza del testo, nel font con cui il pill verrà disegnato. */
+    measureFn?: MeasureFn;
 }
 
-/** Esito di buildPill (frammento SVG e dimensioni). */
+/** Esito di buildPill (operazioni di disegno e dimensioni). */
 export interface PillResult {
-    /** Frammento SVG del pill. */
-    svg: string;
+    /** Operazioni di disegno del pill (`paintOps`). */
+    ops: DrawOp[];
     /** Larghezza finale del pill. */
     width: number;
     /** Altezza finale del pill. */
@@ -169,6 +168,8 @@ export interface PillOverlayOptions extends Omit<PillOptions, 'x' | 'y' | 'ancho
     margin?: number;
     /** Larghezza massima del pill. Default: larghezza canvas - margin * 2. */
     maxWidth?: number;
+    /** Stack font del pill. Default: il font del sito (`webStack`). */
+    fontFamily?: string;
 }
 
 /** Opzioni di adattamento dell'immagine di base al canvas finale. */
@@ -213,8 +214,6 @@ export interface CaptionOptions {
     fontSize?: number;
     /** Font-size della subline. Default: ~55% di fontSize. */
     subtitleFontSize?: number;
-    /** Font-family. Default: webStack risolto. */
-    fontFamily?: string;
     /** Moltiplicatore line-height del testo principale. Default: 1.3. */
     lineHeight?: number;
     /** Righe massime del testo principale. Default: 4. */
@@ -225,8 +224,8 @@ export interface CaptionOptions {
     paddingH?: number;
     /** Padding verticale del blocco testo. Default: fontSize * CAPTION_PAD_V_RATIO (0.75). */
     paddingV?: number;
-    /** Funzione di misura del testo. */
-    measureFn?: (text: string, fontSizePx: number, bold: boolean) => number;
+    /** Funzione di misura del testo, nel font con cui la caption verrà disegnata. */
+    measureFn?: MeasureFn;
 }
 
 /** Opzioni per overlay caption con scrimColor opzionale da tema. */
@@ -235,6 +234,8 @@ export interface CaptionOverlayOptions extends Omit<CaptionOptions, 'canvasW' | 
     scrimColor?: string;
     /** Ruolo colore (bottone/CTA) da usare al posto del brand puro. Default: assente. */
     colorRole?: 'primary' | 'secondary';
+    /** Stack font della caption. Default: il font del sito (`webStack`). */
+    fontFamily?: string;
 }
 
 /** Opzioni per {@link ImgBuilderService.buildCanvasWithFittedCaption}: come
@@ -306,30 +307,16 @@ export class ImgBuilderService {
 
     private async buildPlainCanvas(text: string, opts: ImgBuildOptions = {}): Promise<HTMLCanvasElement> {
         const r = this.resolveOptions(opts);
-        const { svg, width, height } = ImgBuilderService.buildSvg(text, r);
+        await ImgBuilderService.loadFonts(r.fontFamily);
+        const font = cssFont(r.fontFamily);
+        const measureCtx = document.createElement('canvas').getContext('2d')!;
+        const { ops, width, height } = ImgBuilderService.layoutPlain(text, r, measureWith(measureCtx, font));
 
-        return new Promise((resolve, reject) => {
-            const canvas = document.createElement('canvas');
-            canvas.width = Math.ceil(width);
-            canvas.height = Math.ceil(height);
-            const ctx = canvas.getContext('2d')!;
-
-            // Conversione SVG → Blob → URL temporaneo → Image
-            const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-            const objectUrl = URL.createObjectURL(blob);
-            const img = new Image();
-
-            img.onload = () => {
-                ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-                URL.revokeObjectURL(objectUrl);
-                resolve(canvas);
-            };
-            img.onerror = () => {
-                URL.revokeObjectURL(objectUrl);
-                reject(new Error('Rendering SVG→Canvas fallito'));
-            };
-            img.src = objectUrl;
-        });
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.ceil(width);
+        canvas.height = Math.ceil(height);
+        paintOps(canvas.getContext('2d')!, ops, font);
+        return canvas;
     }
 
     /** Sovrappone un badge/pill di testo a un'immagine esistente. */
@@ -338,29 +325,27 @@ export class ImgBuilderService {
         pillOpts: PillOverlayOptions,
         imgOpts: ImageCanvasOptions = {},
     ): Promise<HTMLCanvasElement> {
+        const fontFamily = pillOpts.fontFamily ?? ContestoSito.config.fonts.webStack;
+        await ImgBuilderService.loadFonts(fontFamily);
         const { baseImg, width, height, canvas, ctx } = await this.prepareBaseCanvas(imageSrc, imgOpts);
 
         const bgColor = pillOpts.bgColor ?? this.roleColors(pillOpts.colorRole)[0];
         ImgBuilderService.drawImageBackground(ctx, baseImg, width, height, imgOpts, imgOpts.backdropColor ?? bgColor);
 
-        const fontFamily = pillOpts.fontFamily ?? ContestoSito.config.fonts.webStack;
-        const measureFn = ImgBuilderService.canvasMeasureFn(ctx, fontFamily);
+        const font = cssFont(fontFamily);
+        const measureFn = measureWith(ctx, font);
 
         const margin = pillOpts.margin ?? 24;
         const corner = pillOpts.corner ?? 'bottom-left';
         const maxWidth = pillOpts.maxWidth ?? (width - margin * 2);
-        const basePill = { ...pillOpts, bgColor, fontFamily, maxWidth, measureFn };
+        const basePill = { ...pillOpts, bgColor, maxWidth, measureFn };
 
         // Probe per calcolare le dimensioni del pill, poi calcolo coordinate effettive
         const probe = ImgBuilderService.buildPill({ ...basePill, x: 0, y: 0 });
         const x = corner.endsWith('right') ? width - margin - probe.width : margin;
         const y = corner.startsWith('bottom') ? height - margin - probe.height : margin;
 
-        const pill = ImgBuilderService.buildPill({ ...basePill, x, y });
-        const pillSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${pill.svg}</svg>`;
-        const pillImg = await ImgBuilderService.loadImage(new Blob([pillSvg], { type: 'image/svg+xml;charset=utf-8' }));
-        ctx.drawImage(pillImg, 0, 0, width, height);
-
+        paintOps(ctx, ImgBuilderService.buildPill({ ...basePill, x, y }).ops, font);
         return canvas;
     }
 
@@ -370,19 +355,16 @@ export class ImgBuilderService {
         captionOpts: CaptionOverlayOptions,
         imgOpts: ImageCanvasOptions = {},
     ): Promise<HTMLCanvasElement> {
+        const fontFamily = captionOpts.fontFamily ?? ContestoSito.config.fonts.webStack;
+        await ImgBuilderService.loadFonts(fontFamily);
         const { baseImg, width, height, canvas, ctx } = await this.prepareBaseCanvas(imageSrc, imgOpts);
 
         const scrimColor = captionOpts.scrimColor ?? this.roleColors(captionOpts.colorRole)[0];
         ImgBuilderService.drawImageBackground(ctx, baseImg, width, height, imgOpts, imgOpts.backdropColor ?? scrimColor);
 
-        const fontFamily = captionOpts.fontFamily ?? ContestoSito.config.fonts.webStack;
-        const measureFn = ImgBuilderService.canvasMeasureFn(ctx, fontFamily);
-
-        const { svg } = ImgBuilderService.buildCaption({ ...captionOpts, canvasW: width, canvasH: height, scrimColor, fontFamily, measureFn });
-        const captionSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">${svg}</svg>`;
-        const captionImg = await ImgBuilderService.loadImage(new Blob([captionSvg], { type: 'image/svg+xml;charset=utf-8' }));
-        ctx.drawImage(captionImg, 0, 0, width, height);
-
+        const font = cssFont(fontFamily);
+        const { ops } = ImgBuilderService.buildCaption({ ...captionOpts, canvasW: width, canvasH: height, scrimColor, measureFn: measureWith(ctx, font) });
+        paintOps(ctx, ops, font);
         return canvas;
     }
 
@@ -395,6 +377,8 @@ export class ImgBuilderService {
         const width = imgOpts.width ?? 1200;
         const fontSize = captionOpts.fontSize ?? Math.round(width * 0.04);
         const fontFamily = captionOpts.fontFamily ?? ContestoSito.config.fonts.webStack;
+        await ImgBuilderService.loadFonts(fontFamily);
+        const font = cssFont(fontFamily);
         const lineHeight = captionOpts.lineHeight ?? 1.3;
         const paddingH = captionOpts.paddingH ?? Math.round(fontSize * ImgBuilderService.CAPTION_PAD_H_RATIO);
         const paddingV = captionOpts.paddingV ?? Math.round(fontSize * ImgBuilderService.CAPTION_PAD_V_RATIO);
@@ -402,7 +386,7 @@ export class ImgBuilderService {
         // dimensioni del canvas — stessa identica misura che darebbe il ctx (canvas diverso,
         // stesso font) che disegna il risultato più sotto, quindi nessuno scarto da coprire.
         const measureCtx = document.createElement('canvas').getContext('2d')!;
-        const measureFn = ImgBuilderService.canvasMeasureFn(measureCtx, fontFamily);
+        const measureFn = measureWith(measureCtx, font);
 
         // Altezza della fascia testo dal solo contenuto — nessun tetto arbitrario: non condivide
         // più il canvas con l'immagine, non le serve lasciarle margine. Stesso percorso che
@@ -444,12 +428,10 @@ export class ImgBuilderService {
         const scrimColor = captionOpts.scrimColor ?? this.roleColors(captionOpts.colorRole)[0];
         ImgBuilderService.drawImageBackground(ctx, baseImg, width, imageZoneH, { fit: 'cropTop' }, imgOpts.backdropColor ?? scrimColor);
 
-        const { svg } = ImgBuilderService.buildCaption({
-            ...captionOpts, canvasW: width, canvasH, scrimColor, fontFamily, measureFn, fontSize, maxLines,
+        const { ops } = ImgBuilderService.buildCaption({
+            ...captionOpts, canvasW: width, canvasH, scrimColor, measureFn, fontSize, maxLines,
         });
-        const captionSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${canvasH}">${svg}</svg>`;
-        const captionImg = await ImgBuilderService.loadImage(new Blob([captionSvg], { type: 'image/svg+xml;charset=utf-8' }));
-        ctx.drawImage(captionImg, 0, 0, width, canvasH);
+        paintOps(ctx, ops, font);
 
         return canvas;
     }
@@ -497,13 +479,12 @@ export class ImgBuilderService {
         };
     }
 
-    /** `measureFn` (testo, fontSize, bold) → larghezza, per pill/caption che misurano su un
-     *  canvas 2D già aperto (`ctx`) invece di approssimare la larghezza del testo. */
-    private static canvasMeasureFn(ctx: CanvasRenderingContext2D, fontFamily: string): (t: string, fontSizePx: number, bold: boolean) => number {
-        return (t, fontSizePx, bold) => {
-            ctx.font = `${bold ? 700 : 400} ${fontSizePx}px ${fontFamily}`;
-            return ctx.measureText(t).width;
-        };
+    /** Aspetta i font di `stack` (regular e grassetto) prima di misurare e disegnare: il canvas non li aspetta da sé, e
+     *  con un `@font-face` non ancora scaricato misurerebbe e disegnerebbe il font di ripiego. Un font che non arriva
+     *  non blocca l'immagine: si disegna col ripiego dello stack. */
+    private static async loadFonts(stack: string): Promise<void> {
+        if (typeof document === 'undefined' || !document.fonts) return;
+        await Promise.all(([400, 700] as const).map(weight => document.fonts.load(`${weight} 40px ${stack}`))).catch(() => undefined);
     }
 
     // ─── API STATICA — pura, SSR-safe, zero Signal/this/DOM: tutti i parametri passati
@@ -559,12 +540,10 @@ export class ImgBuilderService {
     /** Offset dalla cima del font-box alla baseline tipografica. */
     static readonly PILL_BASELINE_OFFSET_RATIO = 0.8;
 
-    /** Costruisce il frammento SVG di un pill/badge arrotondato. */
+    /** Impagina un pill/badge arrotondato: testo in grassetto (fino a `maxLines` righe) e subline opzionale. */
     static buildPill(opts: PillOptions): PillResult {
-        const esc = escapeXml;
         const fontSize = opts.fontSize ?? 40;
         const subtitleFontSize = opts.subtitleFontSize ?? Math.round(fontSize * 0.55);
-        const fontFamily = opts.fontFamily ?? ContestoSito.config.fonts.webStack;
         const lineHeight = opts.lineHeight ?? 1.3;
         const maxLines = opts.maxLines ?? 3;
         const hPadL = opts.hPadL ?? Math.round(fontSize * this.PILL_PAD_H_RATIO);
@@ -605,23 +584,22 @@ export class ImgBuilderService {
         const contentTop = y + (height - contentHeight) / 2;
         const firstBaselineY = contentTop + fontSize * this.PILL_BASELINE_OFFSET_RATIO;
 
-        const tspans = lines
-            .map((line, i) => `<tspan x="${textX}" dy="${i === 0 ? 0 : lineStep}">${esc(line)}</tspan>`)
-            .join('');
+        const ops: DrawOp[] = [
+            { kind: 'rect', x: opts.x, y, w: width, h: height, radius, fill: opts.bgColor, opacity: fillOpacity },
+            ...lines.map((line, i): DrawOp => ({
+                kind: 'text', x: textX, y: firstBaselineY + i * lineStep, text: line, size: fontSize, weight: 700,
+                color: textColor, align: 'left', baseline: 'alphabetic',
+            })),
+        ];
+        if (hasSubtitle) {
+            const subtitleBaselineY = contentTop + blockHeight + subtitleGap + subtitleFontSize * this.PILL_BASELINE_OFFSET_RATIO;
+            ops.push({
+                kind: 'text', x: textX, y: subtitleBaselineY, text: subtitleLine, size: subtitleFontSize, weight: 400,
+                color: mutedTextColor, align: 'left', baseline: 'alphabetic',
+            });
+        }
 
-        const subtitleEl = hasSubtitle
-            ? (() => {
-                const subtitleBaselineY = contentTop + blockHeight + subtitleGap + subtitleFontSize * this.PILL_BASELINE_OFFSET_RATIO;
-                return `<text x="${textX}" y="${subtitleBaselineY}" font-family="${esc(fontFamily)}" font-size="${subtitleFontSize}" font-weight="400" fill="${esc(mutedTextColor)}" text-anchor="start">${esc(subtitleLine)}</text>`;
-            })()
-            : '';
-
-        const svg =
-            `<rect x="${opts.x}" y="${y}" width="${width}" height="${height}" rx="${radius}" fill="${esc(opts.bgColor)}" fill-opacity="${fillOpacity}"/>` +
-            `<text x="${textX}" y="${firstBaselineY}" font-family="${esc(fontFamily)}" font-size="${fontSize}" font-weight="700" fill="${esc(textColor)}" text-anchor="start">${tspans}</text>` +
-            subtitleEl;
-
-        return { svg, width, height, y };
+        return { ops, width, height, y };
     }
 
     /** Righe massime di default per la caption. */
@@ -637,9 +615,8 @@ export class ImgBuilderService {
     /** Padding verticale della caption (multiplo di fontSize). */
     static readonly CAPTION_PAD_V_RATIO = 0.75;
 
-    /** Costruisce il frammento SVG di una caption con fascia scrim. */
-    static buildCaption(opts: CaptionOptions): { svg: string } {
-        const esc = escapeXml;
+    /** Impagina una caption: fascia scrim piena con sfumatura verso l'immagine, titolo centrato e subline opzionale. */
+    static buildCaption(opts: CaptionOptions): { ops: DrawOp[] } {
         const { canvasW, canvasH } = opts;
         const position = opts.position ?? 'bottom';
         const scrimColor = opts.scrimColor ?? '#000000';
@@ -647,7 +624,6 @@ export class ImgBuilderService {
         const fadeRatio = opts.fadeRatio ?? 0.12;
         const fontSize = opts.fontSize ?? Math.round(canvasH * 0.09);
         const subtitleFontSize = opts.subtitleFontSize ?? Math.round(fontSize * 0.55);
-        const fontFamily = opts.fontFamily ?? ContestoSito.config.fonts.webStack;
         const lineHeight = opts.lineHeight ?? 1.3;
         const maxLines = opts.maxLines ?? this.MAX_CAPTION_LINES;
         const paddingH = opts.paddingH ?? Math.round(fontSize * this.CAPTION_PAD_H_RATIO);
@@ -676,67 +652,48 @@ export class ImgBuilderService {
         const flatH = Math.min(Math.round(contentHeight + paddingV * 2), canvasH);
         const fadeH = Math.round(canvasH * fadeRatio);
 
-        const gradId = `capFade${Math.random().toString(36).slice(2, 9)}`;
-        const fadeGradient = (id: string, opacity0: number, opacity1: number) =>
-            `<linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1">` +
-            `<stop offset="0%" stop-color="${esc(scrimColor)}" stop-opacity="${opacity0}"/>` +
-            `<stop offset="100%" stop-color="${esc(scrimColor)}" stop-opacity="${opacity1}"/>` +
-            `</linearGradient>`;
+        const fade = (y: number, from: number, to: number): DrawOp =>
+            ({ kind: 'fade', x: 0, y, w: canvasW, h: fadeH, color: scrimColor, from, to });
 
         let flatY: number;
-        let defs: string;
-        let fadeRects: string;
-
+        const ops: DrawOp[] = [];
         if (position === 'top') {
             flatY = 0;
-            defs = `<defs>${fadeGradient(gradId, scrimOpacity, 0)}</defs>`;
-            fadeRects = `<rect x="0" y="${flatH}" width="${canvasW}" height="${fadeH}" fill="url(#${gradId})"/>`;
+            ops.push(fade(flatH, scrimOpacity, 0));
         } else if (position === 'center') {
             flatY = Math.round((canvasH - flatH) / 2);
-            const gradTopId = `${gradId}t`, gradBotId = `${gradId}b`;
-            defs = `<defs>${fadeGradient(gradTopId, 0, scrimOpacity)}${fadeGradient(gradBotId, scrimOpacity, 0)}</defs>`;
-            fadeRects =
-                `<rect x="0" y="${flatY - fadeH}" width="${canvasW}" height="${fadeH}" fill="url(#${gradTopId})"/>` +
-                `<rect x="0" y="${flatY + flatH}" width="${canvasW}" height="${fadeH}" fill="url(#${gradBotId})"/>`;
+            ops.push(fade(flatY - fadeH, 0, scrimOpacity), fade(flatY + flatH, scrimOpacity, 0));
         } else { // 'bottom'
             flatY = canvasH - flatH;
-            defs = `<defs>${fadeGradient(gradId, 0, scrimOpacity)}</defs>`;
-            fadeRects = `<rect x="0" y="${flatY - fadeH}" width="${canvasW}" height="${fadeH}" fill="url(#${gradId})"/>`;
+            ops.push(fade(flatY - fadeH, 0, scrimOpacity));
         }
-
-        const flatRect = `<rect x="0" y="${flatY}" width="${canvasW}" height="${flatH}" fill="${esc(scrimColor)}" fill-opacity="${scrimOpacity}"/>`;
+        ops.push({ kind: 'rect', x: 0, y: flatY, w: canvasW, h: flatH, fill: scrimColor, opacity: scrimOpacity });
 
         const centerX = canvasW / 2;
         const contentTop = flatY + (flatH - contentHeight) / 2;
         const firstBaselineY = contentTop + titleFontSize * this.PILL_BASELINE_OFFSET_RATIO;
-        const tspans = lines
-            .map((line, i) => `<tspan x="${centerX}" dy="${i === 0 ? 0 : titleLineStep}">${esc(line)}</tspan>`)
-            .join('');
-        const titleEl = `<text x="${centerX}" y="${firstBaselineY}" font-family="${esc(fontFamily)}" font-size="${titleFontSize}" font-weight="700" fill="${esc(textColor)}" text-anchor="middle">${tspans}</text>`;
+        lines.forEach((line, i) => ops.push({
+            kind: 'text', x: centerX, y: firstBaselineY + i * titleLineStep, text: line, size: titleFontSize, weight: 700,
+            color: textColor, align: 'center', baseline: 'alphabetic',
+        }));
+        if (hasSubtitle) {
+            const subtitleBaselineY = contentTop + blockHeight + subtitleGap + subtitleFontSize * this.PILL_BASELINE_OFFSET_RATIO;
+            ops.push({
+                kind: 'text', x: centerX, y: subtitleBaselineY, text: subtitleLine, size: subtitleFontSize, weight: 400,
+                color: mutedTextColor, align: 'center', baseline: 'alphabetic',
+            });
+        }
 
-        const subtitleEl = hasSubtitle
-            ? (() => {
-                const subtitleBaselineY = contentTop + blockHeight + subtitleGap + subtitleFontSize * this.PILL_BASELINE_OFFSET_RATIO;
-                return `<text x="${centerX}" y="${subtitleBaselineY}" font-family="${esc(fontFamily)}" font-size="${subtitleFontSize}" font-weight="400" fill="${esc(mutedTextColor)}" text-anchor="middle">${esc(subtitleLine)}</text>`;
-            })()
-            : '';
-
-        return { svg: defs + fadeRects + flatRect + titleEl + subtitleEl };
+        return { ops };
     }
 
-    static buildSvg(text: string, r: ImgBuildResolved): { svg: string; width: number; height: number } {
-        const { bgColor, textColor, fontFamily, ratio, maxWidth, lineHeight, renderMode } = r;
+    /** Impagina l'immagine di solo testo (stile `plain`) secondo `renderMode`. `measureFn` misura nel font che disegnerà;
+     *  assente, una stima. */
+    static layoutPlain(text: string, r: ImgBuildResolved, measureFn?: MeasureFn): { ops: DrawOp[]; width: number; height: number } {
+        const { bgColor, textColor, ratio, maxWidth, lineHeight, renderMode } = r;
 
-        // Nel browser: misura size-aware con le metriche reali del font (il peso 700 combacia col
-        // rendering). Nel server (SSR/Node): undefined → wrapText/fitTextBlocks usano la stima.
-        let browserMeasure: ((t: string, fontSizePx: number) => number) | undefined;
-        if (typeof document !== 'undefined') {
-            const ctx = document.createElement('canvas').getContext('2d')!;
-            browserMeasure = (t: string, fontSizePx: number) => {
-                ctx.font = `700 ${fontSizePx}px ${fontFamily}`;
-                return ctx.measureText(t).width;
-            };
-        }
+        // Il testo è disegnato in grassetto: si misura in grassetto.
+        const boldMeasure = measureFn ? (t: string, fontSizePx: number) => measureFn(t, fontSizePx, true) : undefined;
 
         // Il padding è proporzionale al font base: testi grandi hanno margini grandi.
         const paddingPx = r.fontSize * 2;
@@ -750,8 +707,8 @@ export class ImgBuilderService {
         let fontSize = r.fontSize;
 
         // Misura "baked" al font base, per le modalità che non scalano il testo.
-        const measureFn = browserMeasure ? (t: string) => browserMeasure!(t, r.fontSize) : undefined;
-        const measure = measureFn ?? ((t: string) => ImgBuilderService.approxTextWidth(t, r.fontSize));
+        const bakedMeasure = boldMeasure ? (t: string) => boldMeasure(t, r.fontSize) : undefined;
+        const measure = bakedMeasure ?? ((t: string) => ImgBuilderService.approxTextWidth(t, r.fontSize));
 
         if (renderMode === 'exactInLine') {
             // ── Nessun wrap: il contenuto guida le dimensioni ─────────────────────
@@ -772,7 +729,7 @@ export class ImgBuilderService {
         } else if (renderMode === 'wrap') {
             // ── Larghezza fissa a maxWidth, altezza segue il contenuto ────────────
             const larghezzaDisponibilePx = maxWidth - paddingPx * 2;
-            lines = ImgBuilderService.wrapText(normalizedText, larghezzaDisponibilePx, fontSize, measureFn);
+            lines = ImgBuilderService.wrapText(normalizedText, larghezzaDisponibilePx, fontSize, bakedMeasure);
 
             const altezzaTotaleTestoPx = lines.length * (fontSize * lineHeight);
             finalWidth = maxWidth;
@@ -782,13 +739,13 @@ export class ImgBuilderService {
             // ── fixedRatio: il ratio comanda, margini dinamici, ri-wrapping ───────
             let larghezza = maxWidth;
             let padding = larghezza * 0.05;
-            lines = ImgBuilderService.wrapText(normalizedText, larghezza - padding * 2, fontSize, measureFn);
+            lines = ImgBuilderService.wrapText(normalizedText, larghezza - padding * 2, fontSize, bakedMeasure);
 
             let altezza = lines.length * (fontSize * lineHeight) + padding * 2;
             if (larghezza / altezza < targetRatio) {
                 larghezza = altezza * targetRatio;
                 padding = larghezza * 0.05;
-                lines = ImgBuilderService.wrapText(normalizedText, larghezza - padding * 2, fontSize, measureFn);
+                lines = ImgBuilderService.wrapText(normalizedText, larghezza - padding * 2, fontSize, bakedMeasure);
                 altezza = lines.length * (fontSize * lineHeight) + padding * 2;
                 if (larghezza / altezza > targetRatio) {
                     altezza = larghezza / targetRatio;
@@ -809,7 +766,7 @@ export class ImgBuilderService {
                 finalWidth - paddingPx * 2,
                 finalHeight - paddingPx * 2,
                 0,
-                { minScale: r.minFontScale, measureFn: browserMeasure },
+                { minScale: r.minFontScale, measureFn },
             );
             lines = fit.blocks[0].lines;
             fontSize = fit.blocks[0].fontSize;
@@ -825,21 +782,14 @@ export class ImgBuilderService {
         const centraleX = finalWidth / 2;
         const primaRigaY = (finalHeight - altezzaBloccoTestoPx) / 2 + altezzaRigaPx / 2;
 
-        const esc = escapeXml;
-        const tspans = lines
-            .map((riga, i) => `<tspan x="${centraleX}" dy="${i === 0 ? 0 : altezzaRigaPx}">${esc(riga)}</tspan>`)
-            .join('');
-
-        const svg =
-            `<?xml version="1.0" encoding="UTF-8"?>` +
-            `<svg xmlns="http://www.w3.org/2000/svg" width="${finalWidth}" height="${finalHeight}" viewBox="0 0 ${finalWidth} ${finalHeight}">` +
-            `<rect width="${finalWidth}" height="${finalHeight}" fill="${esc(bgColor)}"/>` +
-            `<text x="${centraleX}" y="${primaRigaY}" font-family="${esc(fontFamily)}" font-size="${fontSize}" font-weight="700" fill="${esc(textColor)}" text-anchor="middle" dominant-baseline="middle">` +
-            tspans +
-            `</text>` +
-            `</svg>`;
-
-        return { svg, width: finalWidth, height: finalHeight };
+        const ops: DrawOp[] = [
+            { kind: 'rect', x: 0, y: 0, w: finalWidth, h: finalHeight, fill: bgColor },
+            ...lines.map((riga, i): DrawOp => ({
+                kind: 'text', x: centraleX, y: primaRigaY + i * altezzaRigaPx, text: riga, size: fontSize, weight: 700,
+                color: textColor, align: 'center', baseline: 'middle',
+            })),
+        ];
+        return { ops, width: finalWidth, height: finalHeight };
     }
 
     /** Calcola il contrasto ottimale per il colore del testo (AppearanceService). */
@@ -950,7 +900,7 @@ export class ImgBuilderService {
 
         const righe = text.split('\n').flatMap(paragrafo => {
             const p = paragrafo.trim();
-            // Riga vuota → spazio singolo per preservare la spaziatura verticale nel SVG
+            // Riga vuota → spazio singolo per preservare la spaziatura verticale
             if (!p) return [' '];
 
             const parole: string[] = p.split(/\s+/);
@@ -958,10 +908,10 @@ export class ImgBuilderService {
             let rigaCorrente = '';
 
             for (const parola of parole) {
-                // Parola più lunga della riga: spezzala carattere per carattere
+                // Parola più lunga della riga: spezzala grafema per grafema (mai a metà di un'emoji composta o di una bandiera)
                 if (measure(parola) > maxWidthPx) {
                     if (rigaCorrente) { righe.push(rigaCorrente); rigaCorrente = ''; }
-                    for (const char of parola) {
+                    for (const char of ImgBuilderService.graphemes(parola)) {
                         const candidato = rigaCorrente ? rigaCorrente + char : char;
                         if (measure(candidato) > maxWidthPx && rigaCorrente) {
                             righe.push(rigaCorrente);
@@ -991,13 +941,23 @@ export class ImgBuilderService {
         // Troncamento con ellissi se supera maxLines
         if (maxLines && righe.length > maxLines) {
             const tenute = righe.slice(0, maxLines);
-            let ultima = tenute[maxLines - 1].trimEnd();
-            while (ultima && measure(ultima + '…') > maxWidthPx) ultima = ultima.slice(0, -1).trimEnd();
+            const grafemi = ImgBuilderService.graphemes(tenute[maxLines - 1].trimEnd());
+            let ultima = grafemi.join('');
+            while (ultima && measure(ultima + '…') > maxWidthPx) {
+                grafemi.pop();
+                ultima = grafemi.join('').trimEnd();
+            }
             tenute[maxLines - 1] = ultima + '…';
             return tenute;
         }
         return righe;
     }
+
+    /** I grafemi di `text` (ciò che chi legge vede come un carattere: «🇮🇹», «👩🏽‍🔧», «é»). */
+    private static graphemes(text: string): string[] {
+        return Array.from(ImgBuilderService.graphemeSegmenter.segment(text), s => s.segment);
+    }
+    private static readonly graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
 
     /** Stima la larghezza in pixel di una stringa senza canvas. */
     private static approxTextWidth(text: string, fontSize: number): number {

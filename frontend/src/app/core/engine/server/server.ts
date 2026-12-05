@@ -30,6 +30,7 @@ import { dynamicSitemapHandler, dynamicSitemapPartHandler, revalidateSitemapHand
 import { legalFactsHandler } from './routes/legal-facts';
 import { securityTxtHandler } from './routes/dynamic-security-txt';
 import { systemFontHandler } from './routes/system-font';
+import { PreviewBuilder } from './preview-builder';
 import type { SsrRequestContext } from './request-context';
 
 /** Alias sulla sezione server senza requireEnv, valutata al caricamento del modulo */
@@ -476,6 +477,20 @@ if (isMainModule(import.meta.url)) {
         }
         // `Backup` di global-settings: un valore non valido ferma l'avvio.
         computeLegalFacts();
+        // Font delle og:image: ogni faccia dei SystemFont, del font emoji e dei font custom del catalogo registrata dal suo
+        // file. Nel container una faccia mancante ferma l'avvio (l'og:image disegnerebbe un altro font); fuori, un avviso.
+        const fonts = PreviewBuilder.ensureFonts();
+        if (fonts.failures.length > 0) {
+            if (serverEnv.site.ogFontsStrict) {
+                const detail = fonts.failures.map(line => `  - ${line}`).join('\n');
+                throw new Error(`[br1-engine] Font delle og:image non registrati (il file manca, è rotto o non è un font):\n${detail}`);
+            }
+            // Fuori dal container i percorsi dei SystemFont (Alpine) di solito non esistono: una riga, non quarantacinque.
+            console.warn(
+                `[frontend] ${fonts.failures.length} facce dei font delle og:image non registrate (fuori dal container è normale: ` +
+                `i SystemFont sono i file di Alpine). Le anteprime useranno il ripiego. Prima: ${fonts.failures[0]}`
+            );
+        }
         if (JSON.stringify(runtimeFeatures) !== JSON.stringify(environment.features)) {
             throw new Error(
                 '[br1-engine] Features del file montato non coincide con quello compilato nel frontend: ' +

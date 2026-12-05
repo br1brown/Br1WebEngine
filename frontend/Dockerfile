@@ -2,7 +2,8 @@
 # condivisa fra lo stage di build (dove viene anche VERIFICATA, sotto) e lo stage runtime (dove
 # viene installata per davvero): aggiungere una voce a SystemFont senza aggiornare questo ARG fa
 # fallire il build all'istante invece di scoprirlo a runtime con un font muto in produzione.
-ARG FONT_PACKAGES="font-dejavu font-roboto font-noto font-liberation font-opensans font-jetbrains-mono"
+# font-noto-emoji: le emoji a colori delle og:image (EMOJI_FONT_FILE), verificato con gli altri.
+ARG FONT_PACKAGES="font-dejavu font-roboto font-noto font-liberation font-opensans font-jetbrains-mono font-noto-emoji"
 
 # =============================================================================
 # Frontend - Angular build + Node SSR runtime
@@ -24,7 +25,7 @@ COPY . .
 
 # Stessi pacchetti font dello stage runtime sotto, installati anche qui SOLO per verificare —
 # prima di spendere tempo su lint/build — che coprano per intero SYSTEM_FONTS (font-system.ts):
-# l'unico modo genuino di saperlo è controllare che i file esistano DAVVERO su disco dopo un vero
+# l'unico modo genuino di saperlo è registrare DAVVERO ogni file nel motore delle og:image dopo un vero
 # `apk add`, non fidarsi che l'elenco sia rimasto sincrono con l'enum a mano. Fallisce l'intero
 # build (quindi ENTRAMBI i percorsi di pubblicazione, che condividono questo stesso Dockerfile:
 # build locale di scripts/deploy.sh e immagine GHCR/tar.gz di deploy-release.sh) se un SystemFont
@@ -65,20 +66,15 @@ COPY --from=build /app/package.json ./package.json
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist/app ./dist/app
 COPY docker-entrypoint.sh /docker-entrypoint.sh
-COPY fonts-to-ttf.mjs /fonts-to-ttf.mjs
 
-# /app/fonts è il mount point del volume opzionale del font custom (docker-compose.yml,
-# BR1_FONTS_DIR): dichiararlo qui come cartella fontconfig è sicuro anche se al build è ancora
-# vuota — fc-match/Sharp lo scoprirà una volta montato il volume a runtime, dopo il refresh
-# della cache che fa docker-entrypoint.sh a ogni avvio (il volume non esiste ancora in questa fase).
-# /tmp/fonts-ttf tiene le copie TTF dei font WOFF/WOFF2 del progetto, scritte all'avvio da fonts-to-ttf.mjs:
-# sharp non apre i formati web, e senza le copie le og:image userebbero un font di sistema. In /tmp perché
-# in compose il filesystem è in sola lettura; `woff2` porta woff2_decompress.
+# /app/fonts è il mount point del volume opzionale del font custom (docker-compose.yml, BR1_FONTS_DIR): le og:image
+# registrano i suoi file all'avvio (server/canvas-fonts.ts), in qualunque formato (TTF, OTF, WOFF, WOFF2), senza
+# fontconfig e senza conversioni. OG_FONTS_STRICT: nel container un font che non si registra ferma l'avvio, perché
+# l'og:image disegnerebbe un altro font. fontconfig resta per sharp (SVG degli asset e delle icone, coi font di sistema).
 ARG FONT_PACKAGES
-ENV FONTS_TTF_DIR=/tmp/fonts-ttf
-RUN apk add --no-cache fontconfig $FONT_PACKAGES woff2 wget && \
-    mkdir -p /app/fonts /etc/fonts/conf.d && \
-    printf '<?xml version="1.0"?>\n<!DOCTYPE fontconfig SYSTEM "fonts.dtd">\n<fontconfig>\n  <dir>/app/fonts</dir>\n  <dir>%s</dir>\n</fontconfig>\n' "$FONTS_TTF_DIR" > /etc/fonts/conf.d/70-custom-fonts-dir.conf && \
+ENV OG_FONTS_STRICT=1
+RUN apk add --no-cache fontconfig $FONT_PACKAGES wget && \
+    mkdir -p /app/fonts && \
     fc-cache -f && \
     chmod +x /docker-entrypoint.sh && \
     addgroup -S -g 10001 app && adduser -S -u 10001 -G app app && \

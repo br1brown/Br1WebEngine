@@ -22,6 +22,7 @@
               "entry": "src/app/core/engine/server/server.ts"
             },
             "outputMode": "server",
+            "externalDependencies": ["@napi-rs/canvas"],
             "assets": [
               {
                 "glob": "**/*",
