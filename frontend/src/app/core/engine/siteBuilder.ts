@@ -13,7 +13,7 @@ import {
     type ContentWidth,
     type DesignSystemFactory, type DesignSystemPreset, type PageRole, type SpecRuoloPagina, type Aspetto,
 } from './design-system-presets';
-import { resolveFonts, type ResolvedFonts, type CustomFontDef } from './font-system';
+import { resolveFonts, type ResolvedFonts } from './font-system';
 
 export type { PageRole, SmokeSettings } from './design-system-presets';
 
@@ -73,10 +73,9 @@ export interface SiteConfig {
     /** Il design system attivo con ogni default applicato (`risolviAspetto`): unica fonte per navbar,
      *  footer, pannello, colori, movimento e il resto dell'aspetto del sito. */
     aspetto: Aspetto;
-    /** Font risolto (stack CSS, stack server, metriche, @font-face) via `resolveFonts()`: unica fonte per ogni consumer (AppearanceService, server.ts, ImgBuilderService...), nessuno legge il preset direttamente. */
+    /** Font risolti via `resolveFonts()` (stack per ruolo e per chiave, @font-face, font custom): unica fonte per il tema, le
+     *  immagini generate e il server. */
     fonts: ResolvedFonts;
-    /** Catalogo grezzo di ogni `CustomFontDef` del sito (`font.principale` + `font.aggiuntivi`, deduplicati per key), non risolto per ruolo: serve a risolvere QUALUNQUE font custom registrato, anche quelli mai scelti come attivo. */
-    customFontsCatalog: readonly CustomFontDef[];
     /** Configurazione SEO di sito con ogni default applicato (`SiteDefinition.configSEO`). */
     configSEO: ConfigSEORisolta;
     /** Versione canonica dell'applicazione (es. "1.2.0"). */
@@ -772,16 +771,6 @@ function buildFinalConfig(definition: SiteDefinition): { config: SiteConfig; ruo
         showNotifications: shell.showNotifications ?? false,
         isWebApp: definition.isWebApp ?? false,
         fonts: resolveFonts(aspetto.font),
-        // Il principale (se custom) PIÙ gli aggiuntivi custom, deduplicati per key: il principale
-        // per primo, così se una key comparisse in entrambi vince la sua definizione.
-        customFontsCatalog: (() => {
-            const principale = aspetto.font.principale;
-            const defaultCustom = principale != null && typeof principale !== 'string' ? [principale] : [];
-            const addonCustoms = aspetto.font.aggiuntivi.filter((c): c is CustomFontDef => typeof c !== 'string');
-            const byKey = new Map<string, CustomFontDef>();
-            for (const font of [...defaultCustom, ...addonCustoms]) if (!byKey.has(font.key)) byKey.set(font.key, font);
-            return [...byKey.values()];
-        })(),
         configSEO: risolviConfigSEO(definition),
         prefetchOnIntent: definition.prefetchOnIntent ?? false,
         resolveBreadcrumb: definition.resolveBreadcrumb,

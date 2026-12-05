@@ -1,5 +1,5 @@
 import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
-import { EMOJI_FONT_FILE, SYSTEM_FONTS, SystemFont, type CustomFontDef, type FontChoice } from '../font-system';
+import { EMOJI_FONT_FILE, SYSTEM_FONTS, SystemFont, type CustomFont, type ResolvedFontChoice } from '../font-system';
 import { measureWith, type DrawContext, type DrawFont, type MeasureFn } from '../services/img-draw';
 
 /** I font delle immagini generate dal server (og:image), registrati in `@napi-rs/canvas` (Skia) dai loro file: gli 11
@@ -52,7 +52,7 @@ function registerFace(file: string, family: string, weight: number, style: 'norm
 
 /** Registra i `SystemFont`, il font emoji e i font custom di `customFonts` (`facePath` risolve il nome di file di una
  *  faccia nel suo percorso). Una volta per processo: le chiamate successive restituiscono il primo esito. */
-export function registerCanvasFonts(customFonts: readonly CustomFontDef[], facePath: (file: string) => string): CanvasFontsReport {
+export function registerCanvasFonts(customFonts: readonly CustomFont[], facePath: (file: string) => string): CanvasFontsReport {
     if (report) return report;
     const failures: string[] = [];
     let registered = 0;
@@ -74,7 +74,7 @@ export function registerCanvasFonts(customFonts: readonly CustomFontDef[], faceP
 
 /** Il `ctx.font` di un'og:image disegnata in `choice`: il font, il suo ripiego testuale, l'emoji. Il peso è sempre scritto
  *  (con un font variabile è quello a scegliere l'istanza). */
-export function canvasFontFor(choice: FontChoice): DrawFont {
+export function canvasFontFor(choice: ResolvedFontChoice): DrawFont {
     const key = typeof choice === 'string' ? choice : choice.key;
     const generic = typeof choice === 'string' ? SYSTEM_FONTS[choice].generic : 'sans-serif';
     const stack = [familyOf(key), familyOf(FALLBACK_BY_GENERIC[generic]), EMOJI_FAMILY].map(f => `"${f}"`).join(', ');
@@ -85,7 +85,7 @@ export function canvasFontFor(choice: FontChoice): DrawFont {
 let measureCtx: DrawContext | null = null;
 
 /** Misura in `choice` col motore che disegna l'og:image: il testo misurato è quello disegnato. */
-export function canvasMeasureFor(choice: FontChoice): MeasureFn {
+export function canvasMeasureFor(choice: ResolvedFontChoice): MeasureFn {
     measureCtx ??= createCanvas(1, 1).getContext('2d') as unknown as DrawContext;
     return measureWith(measureCtx, canvasFontFor(choice));
 }

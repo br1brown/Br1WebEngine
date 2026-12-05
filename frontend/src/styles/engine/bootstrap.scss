@@ -84,6 +84,17 @@ $form-switch-checked-bg-image:            var(--tone-form-switch-checked-bg-imag
 // Freccia della select: del colore del testo del tono, non del grigio di serie.
 $form-select-indicator-color:             lib.required($_lt, 'body-color');
 
+// ── Font: i tre ruoli del design system nei posti di Bootstrap, come i colori (null = quello di serie) ──
+@function _font-stack($key) {
+    $value: map.get($theme-fonts, $key);
+    @return if($value == null, null, string.unquote($value));
+}
+$font-family-base:      _font-stack('base');        // corpo: --bs-body-font-family
+$font-family-monospace: _font-stack('monospace');   // code, pre, kbd, samp, .font-monospace: --bs-font-monospace
+// I titoli seguono sempre --bs-font-headings (definita dopo l'import): il font di `titoli`, o il corpo.
+$headings-font-family:  var(--bs-font-headings);
+$display-font-family:   var(--bs-font-headings);
+
 // ── Da qui Bootstrap è importato a pezzi, nell'ordine documentato per estenderlo ─────────
 @import 'bootstrap/scss/variables';
 
@@ -291,7 +302,26 @@ $_semantic-text: ();
         ($name: string.unquote('rgba(var(--tone-#{$name}-fg-rgb), var(--#{$prefix}border-opacity))')));
 }
 
+// Font aggiuntivi come i colori nuovi: valori dell'utility font-family di Bootstrap, accanto a monospace
+// (.font-<chiave> come .font-monospace, su --bs-font-<chiave>). Più .font-emoji, l'unica che l'Engine aggiunge.
+$_font-values: (monospace: var(--#{$prefix}font-monospace), emoji: var(--#{$prefix}font-emoji));
+@each $key, $stack in map.get($theme-fonts, 'aggiuntivi') {
+    $_font-values: map.merge($_font-values, ($key: var(--#{$prefix}font-#{$key})));
+}
+$utilities: (
+    'font-family': (property: font-family, class: font, values: $_font-values),
+);
+
 @import 'bootstrap/scss/bootstrap';
+
+// Le variabili dei font che Bootstrap non ha: i titoli, le emoji (davanti al corpo) e gli aggiuntivi.
+:root {
+    --#{$prefix}font-headings: #{if(map.get($theme-fonts, 'headings') == null, var(--#{$prefix}body-font-family), _font-stack('headings'))};
+    --#{$prefix}font-emoji: #{_font-stack('emoji')}, var(--#{$prefix}body-font-family);
+    @each $key, $stack in map.get($theme-fonts, 'aggiuntivi') {
+        --#{$prefix}font-#{$key}: #{string.unquote($stack)};
+    }
+}
 
 // ── Token dell'Engine (i ruoli che Bootstrap non ha), un blocco per [data-bs-theme] ──
 @mixin engine-tone-tokens($t) {

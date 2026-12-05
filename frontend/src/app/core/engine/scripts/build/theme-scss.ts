@@ -5,6 +5,7 @@ import {
     toKebabCaseLabel, toPascalCaseLabel,
 } from '../../design-system-presets';
 import type { SiteConfig } from '../../siteBuilder';
+import { EMOJI_WEB_FAMILIES } from '../../font-system';
 
 /** I campi del sito che finiscono nel tema compilato, oltre alla palette. */
 type ThemeScssConfig = Pick<SiteConfig, 'aspetto' | 'fonts'>;
@@ -35,7 +36,7 @@ function sassString(value: string): string {
 }
 
 function sassMap(entries: [string, string][], indent = '    '): string {
-    return `(\n${entries.map(([k, v]) => `${indent}${sassString(k)}: ${v},`).join('\n')}\n)`;
+    return `(\n${entries.map(([k, v]) => `${indent}${sassString(k)}: ${v},`).join('\n')}\n${indent.slice(4)})`;
 }
 
 /** I colori di un tono, coi nomi che usano bootstrap.scss e _tokens.scss. */
@@ -74,15 +75,27 @@ export function buildThemeScss(p: PaletteTokens, cfg: ThemeScssConfig): string {
     const densita = DENSITA_TIERS[aspetto.densita];
     const fonts = cfg.fonts;
     // Fallback locale metric-matched per font.principale — vedi font-fallback-metrics.ts. `null` in
-    // ogni ambiente senza i font veri sul disco (dev fuori Docker): fontFamilyValue resta fonts.webStack
-    // tal quale, nessun @font-face di fallback scritto, comportamento identico a prima di questa leva.
+    // ogni ambiente senza i font veri sul disco (dev fuori Docker): lo stack del corpo resta com'è, nessun
+    // @font-face di fallback scritto.
     const fontFallback = buildFontFallback(aspetto.font);
-    // fonts.webStack inizia sempre con `"${targetFamily}"` (resolveFonts lo costruisce da un solo
+    // Lo stack del corpo inizia sempre con `"${targetFamily}"` (resolveFonts lo costruisce da un solo
     // nome quotato): un replace non globale sulla PRIMA occorrenza inserisce il fallback subito dopo,
     // prima della famiglia generica — mai ricostruito a mano, per non divergere da stack() se cambia.
-    const fontFamilyValue = fontFallback
-        ? fonts.webStack.replace(`"${fontFallback.targetFamily}"`, `"${fontFallback.targetFamily}", "${fontFallback.fallbackFamily}"`)
-        : fonts.webStack;
+    const corpo = fonts.principale && fontFallback
+        ? fonts.principale.replace(`"${fontFallback.targetFamily}"`, `"${fontFallback.targetFamily}", "${fontFallback.fallbackFamily}"`)
+        : fonts.principale;
+    // I font del design system come li legge bootstrap.scss: i tre ruoli (null = quello di Bootstrap) e gli aggiuntivi
+    // per chiave kebab-case, quella della classe `.font-<chiave>` e della variabile `--bs-font-<chiave>`.
+    const sassStack = (stackCss: string | null): string => stackCss == null ? 'null' : sassString(stackCss);
+    const themeFonts = sassMap([
+        ['base', sassStack(corpo)],
+        ['monospace', sassStack(fonts.mono)],
+        ['headings', sassStack(fonts.titoli)],
+        ['emoji', sassString(EMOJI_WEB_FAMILIES)],
+        ['aggiuntivi', Object.keys(fonts.aggiuntivi).length
+            ? sassMap(Object.entries(fonts.aggiuntivi).map(([chiave, stackCss]): [string, string] => [toKebabCaseLabel(chiave), sassString(stackCss)]), '        ')
+            : '()'],
+    ], '    ');
 
     const staticVars: [string, string][] = [
         ['movimentoPagina', movimento.pagina],
@@ -116,10 +129,8 @@ export function buildThemeScss(p: PaletteTokens, cfg: ThemeScssConfig): string {
         ['larghezzaColonne', aspetto.pannello ? String(CONTENT_WIDTH_OFFSET_LG[aspetto.larghezza]) : '0'],
         // Base del rem (`font.scala`): html { font-size } in _base.scss, in percentuale.
         ['fontScala', String(aspetto.font.scala)],
-        ['fontFamily', fontFamilyValue],
         // Campionario del design system (`colori.campioni`): solo variabili, nessuna classe.
         ...Object.entries(aspetto.colori.campioni).map(([nome, hex]): [string, string] => [`campione${toPascalCaseLabel(nome)}`, hex]),
-        ...fonts.customFontVars.map((v): [string, string] => [v.cssVar.replace(/^--/, ''), `"${v.family}"`]),
     ];
 
     const faces = fonts.fontFaces.map(f => sassMap([
@@ -166,6 +177,7 @@ export function buildThemeScss(p: PaletteTokens, cfg: ThemeScssConfig): string {
             ['dark', AppearanceService.prefersDarkText(p.colorBaseDk) ? 'light' : 'dark'],
         ])};`,
         `$theme-static: ${sassMap(staticVars.map(([k, v]) => [k, sassString(v)]))};`,
+        `$theme-fonts: ${themeFonts};`,
         `$theme-font-faces: (${faces.length ? faces.join(', ') + ',' : ''});`,
         // family/localName vanno quotati (stringhe CSS), i quattro descrittori NO: sassString() li
         // renderebbe `"99.36%"`, stringa non valida per una proprietà <percentage> e ignorata in silenzio dal browser.

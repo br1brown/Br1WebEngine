@@ -8,7 +8,7 @@ import { AppearanceService, siteOverrides, type PaletteTokens } from '../../serv
 import { ImgBuilderService } from '../../services/img-builder.service';
 import { PreviewCrypto } from '../preview-crypto.server';
 import { PreviewBuilder } from '../preview-builder';
-import { choiceKey, SystemFont, type FontChoice } from '../../font-system';
+import { choiceKey, SystemFont, type FontChoice, type ResolvedFontChoice } from '../../font-system';
 import { validateOgFontOverride } from '../font-paths';
 import { cacheDir } from '../server-paths';
 import { resolveAssetPath } from '../asset-mapping';
@@ -62,12 +62,12 @@ function warnMissingSource(ref: PreviewImageRef): void {
     console.warn(`[og-preview] immagine non trovata (${label}): l'og:image della pagina risponde 404.`);
 }
 
-/** Segnala (una volta per valore) un font di `og.testo` né `SystemFont` né custom del catalogo. */
+/** Segnala (una volta per valore) un font di `og.testo` che non è fra quelli del gruppo `font` del design system. */
 function warnInvalidOgFont(font: FontChoice): void {
     const key = typeof font === 'string' ? font : `${font?.key}`;
     if (warnedOgFonts.has(key)) return;
     warnedOgFonts.add(key);
-    console.warn(`[og-preview] og.testo: font "${key}" non valido (né un SystemFont né un font custom del catalogo): uso il font del sito.`);
+    console.warn(`[og-preview] og.testo: font "${key}" non valido: non è fra i font del gruppo font del design system (solo quelli sono installati). Uso il font del sito.`);
 }
 
 /** Endpoint Social Preview: genera al volo l'immagine Open Graph / Twitter Card. */
@@ -96,9 +96,9 @@ export async function ogPreviewHandler(req: Request, res: Response): Promise<voi
 
         // DesignSystemPreset.og.testo — personalizzazione facoltativa di testo/font SOLO per
         // questa immagine (assente = invariato). Il font restituito è validato prima di fidarsene
-        // (un qualunque `SystemFont`, o un font custom del catalogo: `font.principale`/`font.aggiuntivi`):
+        // (uno dei font scritti nel gruppo `font` del design system, `SystemFont` o custom):
         // un valore non valido si ignora, mai un crash — ripiega sul font del sito.
-        let ogTitle = effectiveTitle, ogSubtitle = subtitle, font: FontChoice = PreviewBuilder.fontPrincipale();
+        let ogTitle = effectiveTitle, ogSubtitle = subtitle, font: ResolvedFontChoice = PreviewBuilder.fontPrincipale();
         const transform = ContestoSito.config.aspetto.og.testo;
         if (transform) {
             const result = transform({
@@ -145,7 +145,7 @@ async function resolveFavicon(): Promise<{ path: string | null; fingerprint: str
 
 /** Variante testuale: disegna la card col canvas, nel font del sito o in quello di `og.testo`. PNG di serie; JPEG quando
  *  sostituisce un'anteprima con immagine, perché la pagina ha dichiarato `og:image:type` image/jpeg. */
-async function renderPreviewText(res: Response, title: string, subtitle: string, font: FontChoice, format: 'png' | 'jpg' = 'png'): Promise<void> {
+async function renderPreviewText(res: Response, title: string, subtitle: string, font: ResolvedFontChoice, format: 'png' | 'jpg' = 'png'): Promise<void> {
     const { version } = ContestoSito.config;
     const r = PreviewBuilder.resolvePreviewBuilder({ title, subtitle, bgColor: cardBgColor, font });
     const favicon = await resolveFavicon();
@@ -200,7 +200,7 @@ class BlobNotFound extends Error { }
 
 /** Variante con immagine: sfondo, favicon e badge titolo, nel font del sito o in quello di `og.testo`. */
 async function renderPreviewWithImage(
-    res: Response, ref: PreviewImageRef, title: string, subtitle: string, plain: boolean, font: FontChoice, clientIp: string | undefined,
+    res: Response, ref: PreviewImageRef, title: string, subtitle: string, plain: boolean, font: ResolvedFontChoice, clientIp: string | undefined,
 ): Promise<void> {
     const source = await resolveImageSource(ref);
     if (!source) { warnMissingSource(ref); res.status(404).send('Asset not found'); return; }

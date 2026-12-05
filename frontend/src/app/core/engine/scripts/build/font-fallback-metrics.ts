@@ -68,8 +68,8 @@ function computeOverride(target: RawFontMetrics, fallback: RawFontMetrics): Font
     return { ascentOverride: pct(ascentOverride), descentOverride: pct(descentOverride), lineGapOverride: pct(lineGapOverride), sizeAdjust: pct(sizeAdjust) };
 }
 
-/** Fallback scelto per un font senza `generic` dichiarabile (ogni `CustomFontDef`): sans-serif,
- *  stessa scelta di `familyAndGenericFor` in font-system.ts. */
+/** Fallback scelto per genere. Un `CustomFontDef` in `font.principale` non dichiara il genere: sans-serif,
+ *  come `describe()` in font-system.ts. */
 const FALLBACK_BY_GENERIC: Record<'sans-serif' | 'serif' | 'monospace', SystemFont> = {
     'sans-serif': SystemFont.Liberation,
     serif: SystemFont.LiberationSerif,

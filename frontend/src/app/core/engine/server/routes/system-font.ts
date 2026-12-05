@@ -5,9 +5,8 @@ import { isSystemFont, SYSTEM_FONTS } from '../../font-system';
 import { ContestoSito } from '../../../../site';
 import { customFontFacePath } from '../font-paths';
 
-/** MIME per le estensioni font di progetto ammesse (gli 11 di `SYSTEM_FONTS` sono sempre `.ttf`,
- *  noto a priori — questa mappa serve solo ai font custom (`font.principale` o `font.aggiuntivi`), che un
- *  progetto può caricare in qualunque di questi formati). */
+/** MIME per le estensioni font di progetto ammesse (i `SYSTEM_FONTS` sono sempre `.ttf`, noto a priori — questa mappa
+ *  serve solo ai font custom del design system, che un progetto può caricare in qualunque di questi formati). */
 const FONT_CONTENT_TYPE: Record<string, string> = {
     '.woff2': 'font/woff2',
     '.woff': 'font/woff',
@@ -15,10 +14,9 @@ const FONT_CONTENT_TYPE: Record<string, string> = {
     '.otf': 'font/otf',
 };
 
-/** Endpoint `/cdn-cgi/font/:key/:index` — serve i file reali di un font, di sistema (`SYSTEM_FONTS`)
- *  o custom di progetto (`customFontsCatalog`, incluse le voci "secondarie" di `font.aggiuntivi`), per
- *  il `@font-face` self-hosted. `:key` prova prima `SystemFont`, poi il catalogo custom; qualunque
- *  altra stringa è 404. `:index` è la posizione nell'array `faces` risolto, mai un nome file
+/** Endpoint `/cdn-cgi/font/:key/:index` — serve i file reali dei font scritti nel gruppo `font` del design system, di
+ *  sistema (`SYSTEM_FONTS`) o custom di progetto, per il `@font-face` self-hosted. `:key` prova prima i `SystemFont` del
+ *  design system, poi i suoi font custom; qualunque altra stringa è 404. `:index` è la posizione nell'array `faces` risolto, mai un nome file
  *  dall'esterno: nessun path traversal per costruzione. Un font di sistema assente è un'immagine
  *  Docker mal costruita (`apk add` a build-time); un font custom assente è normale (volume di
  *  progetto) — in entrambi i casi 404 esplicito invece di un crash. */
@@ -34,7 +32,12 @@ export function systemFontHandler(req: Request, res: Response): void {
         return;
     }
 
+    const { systemFonts, customFonts } = ContestoSito.config.fonts;
     if (isSystemFont(key)) {
+        if (!systemFonts.includes(key)) {
+            res.status(404).end();
+            return;
+        }
         const faces = SYSTEM_FONTS[key].faces;
         if (index >= faces.length || !existsSync(faces[index].file)) {
             res.status(404).end();
@@ -47,7 +50,7 @@ export function systemFontHandler(req: Request, res: Response): void {
         return;
     }
 
-    const custom = ContestoSito.config.customFontsCatalog.find(c => c.key === key);
+    const custom = customFonts.find(c => c.key === key);
     const face = custom?.faces[index];
     if (!face) {
         res.status(404).end();

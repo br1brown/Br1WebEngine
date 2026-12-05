@@ -1,4 +1,4 @@
-import { type FontChoice, type CustomFontDef, CUSTOM_FONT_KEY_PATTERN, isSystemFont } from './font-system';
+import { type FontChoice, type CustomFontDef, type CustomFontFace, type ResolvedFontChoice, CUSTOM_FONT_KEY_PATTERN, isSystemFont, resolveFontChoice } from './font-system';
 
 /** Design system: bundle di campi (tono, superfici, chrome per ruolo, palette, font), sempre una funzione (`DesignSystemFactory`), mai un letterale statico. Grammatica: `extendDesignSystem` sotto. */
 
@@ -204,8 +204,8 @@ export const PULSAZIONE_TIERS: Record<PulsazioneAttiva, { nome: string; spread1:
 export interface OgTextTransformInput {
     title: string;
     subtitle: string;
-    /** Font attivo del sito, già risolto: mai assente (ripiego `SystemFont.Liberation`). */
-    font: FontChoice;
+    /** Font del corpo del sito, già risolto: mai assente (ripiego `SystemFont.Liberation`). */
+    font: ResolvedFontChoice;
 }
 
 /** Esito di `DesignSystemPreset.og.testo` — vedi il campo per il contratto su `font`. */
@@ -341,11 +341,20 @@ export interface DesignSystemPreset {
     lightboxArrotondato?: boolean;
     /** Effetto smoke; senza `enable` non compare su nessuna pagina, qualunque ruolo. */
     smoke?: Partial<SmokePreset>;
+    /** I font, come i colori: tre ruoli che sostituiscono quelli di Bootstrap, più font aggiuntivi per chiave. Solo i
+     *  font scritti qui sono serviti al browser. */
     font?: {
-        /** Font del sito (web e og:image). Assente: font di sistema. */
+        /** Corpo del sito e og:image (`$font-family-base`: `var(--bs-body-font-family)`). Assente: lo stack di sistema
+         *  di Bootstrap. */
         principale?: FontChoice;
-        /** Font in più, raggiungibili da SCSS con `--fontFamily-<key>`; non diventano attivi. */
-        aggiuntivi?: readonly FontChoice[];
+        /** Codice (`$font-family-monospace`: `code`, `pre`, `kbd`, `samp`, `.font-monospace`, `var(--bs-font-monospace)`).
+         *  Assente: lo stack monospace di Bootstrap. */
+        mono?: FontChoice;
+        /** Titoli (`h1`–`h6`, `.h1`–`.h6`, `.display-*`, `var(--bs-font-headings)`). Assente: seguono il corpo. */
+        titoli?: FontChoice;
+        /** Font aggiuntivi per chiave, come i colori di `colori.palette`: la chiave è camelCase, e diventa la classe
+         *  `.font-<chiave-kebab>` e la variabile `--bs-font-<chiave-kebab>` (`{ firmaAutore: … }` → `.font-firma-autore`). */
+        aggiuntivi?: Readonly<Record<string, FontChoice>>;
         /** Moltiplica la base del rem (e con lei testo, titoli, spazi e controlli, in proporzione): per un
          *  font con l'occhio piccolo che a 16px si legge minuto. Fra 0.875 e 1.5, default `1`. In percentuale
          *  sulla dimensione scelta dall'utente nel browser, mai in px. */
@@ -353,7 +362,7 @@ export interface DesignSystemPreset {
     };
     og?: {
         /** Testo/font della sola og:image. Il font ammesso è una voce di `SystemFont` o un font custom
-         *  del catalogo (`principale`/`aggiuntivi`, riconosciuto per `key`); un valore diverso è ignorato
+         *  scritto nel gruppo `font` (riconosciuto per `key`); un valore diverso è ignorato
          *  (resta il font del sito) con un avviso per ogni valore distinto. */
         testo?: (input: OgTextTransformInput) => OgTextTransformResult;
     };
@@ -626,7 +635,7 @@ const REGOLE_GRUPPI: { [G in Gruppo]: Record<keyof NonNullable<DesignSystemPrese
     footer: { show: 'boolean' },
     breadcrumb: { show: 'boolean', stile: valoriDi(BREADCRUMB_SEPARATORE), maxVoci: 'a parte' },
     fab: { tornaSuSoglia: valoriDi(BACK_TO_TOP_SOGLIA_PX), cookie: valoriDi<CookieReopenStile>({ discreto: 1, standard: 1 }) },
-    font: { principale: 'a parte', aggiuntivi: 'a parte', scala: 'a parte' },
+    font: { principale: 'a parte', mono: 'a parte', titoli: 'a parte', aggiuntivi: 'a parte', scala: 'a parte' },
     og: { testo: 'function' },
     smoke: { enable: 'boolean', color: 'a parte', opacity: 'a parte', intensita: valoriDi(SMOKE_INTENSITY) },
 };
@@ -793,40 +802,7 @@ export function validateDesignSystemPreset(name: string, preset: DesignSystemPre
             `${FONT_SCALA_MAX} (1 = la dimensione scelta dall'utente nel browser, 1.125 = un ottavo più grande).`
         );
     }
-    const principale = preset.font?.principale;
-    if (principale != null) {
-        if (typeof principale === 'string') {
-            if (!isSystemFont(principale)) {
-                throw new Error(`[DesignSystem] "${name}".font.principale: "${principale}" non è una voce di SystemFont valida.`);
-            }
-        } else {
-            checkCustomFontDef(name, 'font.principale', principale);
-        }
-    }
-    const aggiuntivi: unknown = preset.font?.aggiuntivi ?? [];
-    if (!Array.isArray(aggiuntivi)) {
-        throw new Error(`[DesignSystem] "${name}".font.aggiuntivi deve essere un array di font.`);
-    }
-    const seenKeys = new Set<string>();
-    for (const addon of aggiuntivi as readonly FontChoice[]) {
-        // Voce SystemFont: già una voce reale del catalogo (garantito da tsc — vedi FontChoice),
-        // nessun campo da validare. Un guard a runtime resta comunque utile a chi bypassa i tipi.
-        if (typeof addon === 'string') {
-            if (!isSystemFont(addon)) {
-                throw new Error(`[DesignSystem] "${name}".font.aggiuntivi: "${addon}" non è una voce di SystemFont valida.`);
-            }
-            if (seenKeys.has(addon)) {
-                throw new Error(`[DesignSystem] "${name}".font.aggiuntivi: key "${addon}" duplicata.`);
-            }
-            seenKeys.add(addon);
-            continue;
-        }
-        checkCustomFontDef(name, 'font.aggiuntivi', addon);
-        if (seenKeys.has(addon.key)) {
-            throw new Error(`[DesignSystem] "${name}".font.aggiuntivi: key "${addon.key}" duplicata.`);
-        }
-        seenKeys.add(addon.key);
-    }
+    checkFonts(name, preset.font);
 }
 
 /** Limiti di `font.scala`: sotto, il corpo scenderebbe a ridosso di `--fs-xs`; sopra, i gradini fissi
@@ -840,15 +816,70 @@ const FONT_FILE_PATTERN = /^[^\\/:*?"<>|\x00-\x1f]+\.(ttf|otf|woff|woff2)$/i;
 /** Caratteri che romperebbero la `font-family` nel CSS generato. */
 const FONT_FAMILY_VIETATI = /["\\;{}<>\r\n]/;
 
-/** Valida un `CustomFontDef`, come `font.principale` o voce di `font.aggiuntivi` (scelte indipendenti). */
+/** Chiavi di `font.aggiuntivi` che non sono libere: le prime due sono le variabili di Bootstrap (`--bs-font-sans-serif`,
+ *  `--bs-font-monospace`, e `.font-monospace`), le altre due quelle che l'Engine aggiunge (`--bs-font-headings` dei titoli,
+ *  `--bs-font-emoji` e `.font-emoji`). */
+const CHIAVI_FONT_RISERVATE = new Set(['sans-serif', 'monospace', 'headings', 'emoji']);
+
+/** Valida il gruppo `font`: i tre ruoli, gli aggiuntivi (chiavi e font) e la coerenza dei font custom fra loro. */
+function checkFonts(name: string, font: DesignSystemPreset['font']): void {
+    const custom = new Map<string, { campo: string; firma: string }>();
+    const checkChoice = (campo: string, choice: unknown): void => {
+        if (typeof choice === 'string') {
+            if (!isSystemFont(choice)) throw new Error(`[DesignSystem] "${name}".${campo}: "${choice}" non è una voce di SystemFont valida.`);
+            return;
+        }
+        checkCustomFontDef(name, campo, choice as CustomFontDef);
+        // La stessa key in due punti: lo stesso font (un URL, un nome nelle og:image), quindi la stessa definizione.
+        const def = choice as CustomFontDef;
+        const firma = JSON.stringify(resolveFontChoice(def));
+        const altro = custom.get(def.key);
+        if (altro && altro.firma !== firma) {
+            throw new Error(
+                `[DesignSystem] "${name}".${campo}: la key "${def.key}" è già usata in ${altro.campo} per un font diverso. ` +
+                `Una key è un font solo: stessa definizione nei due punti, o una key diversa.`);
+        }
+        custom.set(def.key, { campo, firma });
+    };
+    for (const ruolo of ['principale', 'mono', 'titoli'] as const) {
+        if (font?.[ruolo] != null) checkChoice(`font.${ruolo}`, font[ruolo]);
+    }
+    const aggiuntivi: unknown = font?.aggiuntivi;
+    if (aggiuntivi == null) return;
+    if (!isOggetto(aggiuntivi) || Array.isArray(aggiuntivi)) {
+        throw new Error(`[DesignSystem] "${name}".font.aggiuntivi deve essere un oggetto { chiave: font }, come colori.palette.`);
+    }
+    const classi = new Map<string, string>();
+    for (const [chiave, choice] of Object.entries(aggiuntivi)) {
+        const kebab = toKebabCaseLabel(chiave);
+        if (!NOME_COLORE_PATTERN.test(chiave)) {
+            throw new Error(
+                `[DesignSystem] "${name}".font.aggiuntivi["${chiave}"]: una chiave è camelCase ASCII, come i nomi di colori.palette: ` +
+                `inizia con una lettera minuscola, poi solo lettere e cifre (es. "firma", "firmaAutore").`);
+        }
+        if (CHIAVI_FONT_RISERVATE.has(kebab)) {
+            throw new Error(
+                `[DesignSystem] "${name}".font.aggiuntivi["${chiave}"]: --bs-font-${kebab} è già una variabile di Bootstrap o ` +
+                `dell'Engine. Per il codice c'è font.mono, per i titoli font.titoli; scegli un'altra chiave.`);
+        }
+        const altra = classi.get(kebab);
+        if (altra !== undefined) {
+            throw new Error(`[DesignSystem] "${name}".font.aggiuntivi: "${altra}" e "${chiave}" diventano entrambe .font-${kebab}.`);
+        }
+        classi.set(kebab, chiave);
+        checkChoice(`font.aggiuntivi["${chiave}"]`, choice);
+    }
+}
+
+/** Valida un `CustomFontDef`, in un ruolo o fra gli aggiuntivi. */
 function checkCustomFontDef(name: string, fieldLabel: string, font: CustomFontDef): void {
     if (!isOggetto(font)) {
-        throw new Error(`[DesignSystem] "${name}".${fieldLabel}: atteso una voce di SystemFont o un oggetto { key, family, faces }.`);
+        throw new Error(`[DesignSystem] "${name}".${fieldLabel}: atteso una voce di SystemFont o un oggetto { key, faces }.`);
     }
     if (typeof font.key !== 'string' || !CUSTOM_FONT_KEY_PATTERN.test(font.key)) {
         throw new Error(
             `[DesignSystem] "${name}".${fieldLabel}: key ${JSON.stringify(font.key)} non valida (atteso ` +
-            `[a-zA-Z0-9_-]+ — finisce in un URL e in una variabile CSS).`
+            `[a-zA-Z0-9_-]+ — finisce in un URL e nel nome del font nelle og:image).`
         );
     }
     if (isSystemFont(font.key)) {
@@ -857,7 +888,7 @@ function checkCustomFontDef(name: string, fieldLabel: string, font: CustomFontDe
             `SystemFont — scegline un'altra, l'endpoint non potrebbe distinguerle.`
         );
     }
-    if (typeof font.family !== 'string' || font.family.trim() === '' || FONT_FAMILY_VIETATI.test(font.family)) {
+    if (font.family !== undefined && (typeof font.family !== 'string' || font.family.trim() === '' || FONT_FAMILY_VIETATI.test(font.family))) {
         throw new Error(
             `[DesignSystem] "${name}".${fieldLabel}["${font.key}"].family=${JSON.stringify(font.family)} non valida: ` +
             `atteso un nome di font non vuoto, senza virgolette doppie, backslash, ";", "{", "}", "<", ">" né a capo.`
@@ -866,8 +897,10 @@ function checkCustomFontDef(name: string, fieldLabel: string, font: CustomFontDe
     if (!Array.isArray(font.faces) || font.faces.length === 0) {
         throw new Error(`[DesignSystem] "${name}".${fieldLabel}["${font.key}"]: nessuna faccia dichiarata (almeno la regular).`);
     }
-    font.faces.forEach((face, index) => {
+    const faces: CustomFontFace[] = [];
+    font.faces.forEach((raw, index) => {
         const path = `[DesignSystem] "${name}".${fieldLabel}["${font.key}"].faces[${index}]`;
+        const face = (typeof raw === 'string' ? { file: raw, weight: 400, style: 'normal' } : raw) as CustomFontFace;
         if (typeof face?.file !== 'string' || !FONT_FILE_PATTERN.test(face.file) || face.file.includes('..')) {
             throw new Error(
                 `${path}.file=${JSON.stringify(face?.file)} non valido: atteso il solo nome di un file nella cartella ` +
@@ -880,11 +913,12 @@ function checkCustomFontDef(name: string, fieldLabel: string, font: CustomFontDe
         if (face.style !== 'normal' && face.style !== 'italic') {
             throw new Error(`${path}.style=${JSON.stringify(face.style)} non valido: valori ammessi 'normal', 'italic'.`);
         }
+        faces.push(face);
     });
     // Due file con lo stesso peso e stile: uno solo verrebbe usato (nel browser l'ultimo, nelle og:image il primo), e
     // l'altro sparirebbe senza dirlo. Succede copiando i file `latin` e `latin-ext` di Google Fonts: va unito in un file.
     const seen = new Map<string, string>();
-    for (const face of font.faces) {
+    for (const face of faces) {
         const variant = `${face.weight} ${face.style}`;
         const other = seen.get(variant);
         if (other !== undefined) {
@@ -904,7 +938,8 @@ export type DesignSystemFactory = () => DesignSystemPreset;
 export const emptyDesignSystem: DesignSystemFactory = () => ({});
 
 /** Design system con ogni default applicato (= `ContestoSito.config.aspetto`); ogni campo ha un
- *  valore tranne cinque la cui assenza è essa stessa una scelta (`tono.forza`, `colori.sfondo`, `colori.testo`, `font.principale`, `og.testo`). */
+ *  valore tranne quelli la cui assenza è essa stessa una scelta (`tono.forza`, `colori.sfondo`, `colori.testo`, i tre ruoli di
+ *  `font`, `og.testo`). Un font custom è già risolto (`resolveFontChoice`: `family` e facce in forma piena). */
 export interface Aspetto {
     tono: { forza?: 'light' | 'dark'; pannello: 'light' | 'dark' | 'auto' };
     colori: {
@@ -936,7 +971,13 @@ export interface Aspetto {
     iconeSocial: IconeSocial;
     lightboxArrotondato: boolean;
     smoke: SmokeSettings;
-    font: { principale?: FontChoice; aggiuntivi: readonly FontChoice[]; scala: number };
+    font: {
+        principale?: ResolvedFontChoice;
+        mono?: ResolvedFontChoice;
+        titoli?: ResolvedFontChoice;
+        aggiuntivi: Readonly<Record<string, ResolvedFontChoice>>;
+        scala: number;
+    };
     og: { testo?: (input: OgTextTransformInput) => OgTextTransformResult };
 }
 
@@ -994,7 +1035,13 @@ export function risolviAspetto(preset: DesignSystemPreset | undefined): Aspetto 
             opacity: p.smoke?.opacity ?? 0.5,
             ...SMOKE_INTENSITY[p.smoke?.intensita ?? 'pulviscolo'],
         },
-        font: { principale: p.font?.principale, aggiuntivi: p.font?.aggiuntivi ?? [], scala: p.font?.scala ?? 1 },
+        font: {
+            principale: p.font?.principale && resolveFontChoice(p.font.principale),
+            mono: p.font?.mono && resolveFontChoice(p.font.mono),
+            titoli: p.font?.titoli && resolveFontChoice(p.font.titoli),
+            aggiuntivi: Object.fromEntries(Object.entries(p.font?.aggiuntivi ?? {}).map(([k, c]) => [k, resolveFontChoice(c)])),
+            scala: p.font?.scala ?? 1,
+        },
         og: { testo: p.og?.testo },
     };
 }
@@ -1013,6 +1060,9 @@ function mergeDesignSystemPreset(base: DesignSystemPreset, patch: Partial<Design
     const result = merged as DesignSystemPreset;
     if (base.colori?.palette || patch.colori?.palette) {
         result.colori = { ...result.colori, palette: { ...base.colori?.palette, ...definiti(patch.colori?.palette) } as Palette };
+    }
+    if (base.font?.aggiuntivi || patch.font?.aggiuntivi) {
+        result.font = { ...result.font, aggiuntivi: { ...base.font?.aggiuntivi, ...definiti(patch.font?.aggiuntivi) } as Record<string, FontChoice> };
     }
     if (base.colori?.campioni || patch.colori?.campioni) {
         result.colori = { ...result.colori, campioni: { ...base.colori?.campioni, ...definiti(patch.colori?.campioni) } as Record<string, Hex> };

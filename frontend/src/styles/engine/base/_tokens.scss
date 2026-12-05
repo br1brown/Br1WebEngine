@@ -33,7 +33,6 @@
     @each $name, $value in theme.$theme-static {
         --#{$name}: #{$value};
     }
-    --bs-body-font-family: var(--fontFamily);
 
     /* Focus tokens (WCAG 2.4.7/2.4.11). Il colore (--focusRingColor) segue il link del tono corrente. */
     --focusRingWidth: 3px;

@@ -4,7 +4,7 @@ import { paintOps, type DrawContext, type DrawOp, type MeasureFn } from '../serv
 import { canvasFontFor, canvasMeasureFor, registerCanvasFonts } from './canvas-fonts';
 import { customFontFacePath } from './font-paths';
 import { ContestoSito } from '../../../site';
-import { SystemFont, type FontChoice } from '../font-system';
+import { SystemFont, type ResolvedFontChoice } from '../font-system';
 
 /** Un'immagine da disegnare sotto il testo (la favicon della card testuale): byte del file e riquadro. */
 export interface PreviewImage {
@@ -37,7 +37,7 @@ interface PreviewCardOptions {
     /** Altezza della card. */
     height?: number;
     /** Font dei testi: disegna la card ed è quello con cui si misura. Default il font del sito. */
-    font?: FontChoice;
+    font?: ResolvedFontChoice;
     /** Font-size del titolo principale. */
     titleFontSize?: number;
     /** Font-size della subline. */
@@ -69,7 +69,7 @@ interface TitleBadgeOptions {
     bgColor: string;
     /** Font del badge: disegna il testo ed è quello con cui si misura. Default il font del sito;
      *  diverso con `DesignSystemPreset.og.testo`. */
-    font?: FontChoice;
+    font?: ResolvedFontChoice;
     /** Override del font-size (default: FONT_PRIMARY). */
     fontSize?: number;
     /** Font-size della subline (default: ~55% di fontSize). */
@@ -137,12 +137,12 @@ export class PreviewBuilder {
     // =========================================================
 
     /** Il font del sito (`font.principale`), o Liberation se il design system non ne sceglie uno. */
-    static fontPrincipale(): FontChoice {
+    static fontPrincipale(): ResolvedFontChoice {
         return ContestoSito.config.aspetto.font.principale ?? SystemFont.Liberation;
     }
 
     /** Misura nel font `font`, col motore che poi disegna: il testo misurato è quello che si vede. */
-    private static measureIn(font: FontChoice): MeasureFn {
+    private static measureIn(font: ResolvedFontChoice): MeasureFn {
         PreviewBuilder.ensureFonts();
         return canvasMeasureFor(font);
     }
@@ -150,11 +150,11 @@ export class PreviewBuilder {
     /** I font delle og:image, registrati alla prima anteprima se l'avvio non l'ha già fatto (`server.ts` li registra e
      *  ne controlla l'esito prima di ascoltare; in sviluppo con `ng serve` il server non passa di lì). */
     static ensureFonts(): ReturnType<typeof registerCanvasFonts> {
-        return registerCanvasFonts(ContestoSito.config.customFontsCatalog, customFontFacePath);
+        return registerCanvasFonts(ContestoSito.config.fonts.customFonts, customFontFacePath);
     }
 
     /** Disegna `ops` (sopra `images`) su un canvas `width`×`height` trasparente, nel font `font`, e ne restituisce i pixel. */
-    static async rasterize(width: number, height: number, ops: readonly DrawOp[], font: FontChoice, images: readonly PreviewImage[] = []): Promise<RawPreview> {
+    static async rasterize(width: number, height: number, ops: readonly DrawOp[], font: ResolvedFontChoice, images: readonly PreviewImage[] = []): Promise<RawPreview> {
         PreviewBuilder.ensureFonts();
         const canvas = createCanvas(width, height);
         const ctx = canvas.getContext('2d');

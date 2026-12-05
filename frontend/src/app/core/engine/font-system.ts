@@ -1,7 +1,9 @@
-/** Font System (Engine): catalogo, tipi, risoluzione. La scelta vive nel design system attivo
- *  (`DesignSystemPreset.font.principale`/`font.aggiuntivi`), non in un file a parte. Un solo meccanismo per
- *  ogni font: `FontChoice` è sempre self-hosted via @font-face, e le og:image disegnano lo stesso file, registrato
- *  dal server per quello che è (`server/canvas-fonts.ts`), non cercato per nome. */
+/** Font System (Engine): catalogo, tipi, risoluzione. La scelta vive nel design system attivo (`DesignSystemPreset.font`),
+ *  come i colori: tre ruoli che sostituiscono quelli di Bootstrap (`principale` → corpo, `mono` → codice e
+ *  `.font-monospace`, `titoli` → h1–h6 e `.display-*`) e font aggiuntivi per chiave, che diventano classi e variabili nel
+ *  modo di Bootstrap (`.font-<chiave>`, `--bs-font-<chiave>`). Lo compila `styles/engine/bootstrap.scss` dai dati che
+ *  `resolveFonts` prepara. Un solo meccanismo per ogni font: `FontChoice` è sempre self-hosted via @font-face, e le
+ *  og:image disegnano lo stesso file, registrato dal server per quello che è (`server/canvas-fonts.ts`). */
 
 /** Percorso radice dei font di sistema nel container, installati da `apk add font-roboto font-noto font-liberation font-dejavu font-opensans font-jetbrains-mono` (Dockerfile). Verificato contro il contenuto reale dei pacchetti Alpine, non un percorso indovinato. */
 const FONTS_ROOT = '/usr/share/fonts';
@@ -161,34 +163,31 @@ export const SYSTEM_FONTS: Record<SystemFont, SystemFontDef> = {
     },
 };
 
-/** Fallback emoji comune a ogni stack (Apple/Segoe, a colori). */
-const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji"';
+/** Fallback emoji del browser: le emoji dell'OS di chi legge (Apple, Windows, Android/Linux). Noto Color Emoji del container
+ *  resta alle og:image: servirla al browser vorrebbe dire 10 MB da scaricare. */
+const EMOJI = '"Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji"';
+
+/** Le emoji del browser come famiglie CSS: `--bs-font-emoji` e `.font-emoji` le mettono davanti al corpo del sito. */
+export const EMOJI_WEB_FAMILIES = EMOJI;
+
+type Generic = 'sans-serif' | 'serif' | 'monospace';
 
 /** Compone uno stack CSS: famiglie + famiglia generica + fallback emoji.
  *  L'ordine è critico: mettere l'emoji PRIMA della generic-family causa rendering errato
  *  dei numeri su Safari/iOS per i font custom sprovvisti di cifre (pescano il fallback keycap
  *  dall'emoji font invece del sans-serif standard). */
-const stack = (families: string, generic: 'sans-serif' | 'serif' | 'monospace' = 'sans-serif'): string =>
-    `${families}, ${generic}, ${EMOJI}`;
+const stack = (families: string, generic: Generic): string => `${families}, ${generic}, ${EMOJI}`;
 
-/** Stack CSS di un `SystemFont` — stessa risoluzione usata internamente da `resolveFonts()`, ma
- *  per un consumer che vuole UN font specifico invece del font attivo del design system
- *  (es. `ImgBuildOptions.fontFamily`, `img-builder.service.ts`: un'immagine generata può chiedere
- *  esplicitamente un font diverso da quello del sito). Solo BROWSER: le og:image del server registrano i file
+/** Stack CSS di un `SystemFont` — per un consumer che vuole UN font specifico invece di un ruolo del design system
+ *  (es. `ImgBuildOptions.fontFamily`, `img-builder.service.ts`). Solo BROWSER: le og:image del server registrano i file
  *  (`server/canvas-fonts.ts`). */
 export function systemFontWebStack(key: SystemFont): string {
     const def = SYSTEM_FONTS[key];
     return stack(`"${def.family}"`, def.generic);
 }
 
-/** Stack dei font dell'OS del visitatore — nessun self-hosting, nessuna opinione: quello che l'OS
- *  offre di default. Usato SOLO quando un design system non imposta `font.principale`
- *  (es. `aria.design-system.ts`, di proposito). */
-const SYSTEM_UI_STACK = stack('system-ui, "Segoe UI", Arial');
-
-/** Pattern per `CustomFontDef.key`: finisce in un path URL (`/cdn-cgi/font/:key/...`) e in un
- *  nome di variabile CSS (`--fontFamily-<key>`) — mai libero di contenere caratteri arbitrari.
- *  Validato da `validateDesignSystemPreset` (design-system-presets.ts). */
+/** Pattern per `CustomFontDef.key`: finisce in un path URL (`/cdn-cgi/font/:key/...`) e nel nome interno del font
+ *  nelle og:image — mai libero di contenere caratteri arbitrari. Validato da `validateDesignSystemPreset`. */
 export const CUSTOM_FONT_KEY_PATTERN = /^[a-zA-Z0-9_-]+$/;
 
 /** Una variante di un font caricato dal progetto — file nella cartella `fonts/` (accanto a
@@ -200,16 +199,43 @@ export interface CustomFontFace {
     style: 'normal' | 'italic';
 }
 
-/** Font caricato dal progetto: stessa forma e stesso endpoint del catalogo di sistema. Un `CustomFontDef` è un `FontChoice` a tutti gli effetti, scritto come `font.principale` o come voce di `font.aggiuntivi` — stesso oggetto, cambia solo dove lo scrivi. */
+/** Font caricato dal progetto, come si scrive nel design system: in un ruolo o fra gli aggiuntivi, stesso oggetto.
+ *  Il caso comune è `{ key: 'brand', faces: ['Brand.woff2'] }`. */
 export interface CustomFontDef {
-    /** Chiave con cui è esposto — vedi `CUSTOM_FONT_KEY_PATTERN`. Non può coincidere con una voce
-     *  di `SystemFont` (validato): l'endpoint disambigua provando prima il catalogo di sistema. */
+    /** Identità del font: finisce nell'URL dei file (`/cdn-cgi/font/<key>/…`) — vedi `CUSTOM_FONT_KEY_PATTERN`. Non può
+     *  coincidere con una voce di `SystemFont` (validato): l'endpoint prova prima il catalogo di sistema. */
     key: string;
-    /** Nome CSS della font-family. */
+    /** Nome CSS della font-family nel `@font-face`. Facoltativo: di serie vale `key`. */
+    family?: string;
+    /** Almeno una faccia. Un nome di file da solo vale peso 400, stile normale; la forma `{ file, weight, style }` per
+     *  le altre. Di solito basta la regular: browser e og:image sintetizzano grassetto e corsivo mancanti. Un peso e
+     *  uno stile hanno un file solo (validato). */
+    faces: readonly (string | CustomFontFace)[];
+}
+
+/** Un `CustomFontDef` risolto: `family` e facce in forma piena. È ciò che il resto dell'Engine legge. */
+export interface CustomFont {
+    key: string;
     family: string;
-    /** Almeno una faccia (di solito la sola regular: browser e og:image sintetizzano grassetto e corsivo
-     *  mancanti). Un peso e uno stile hanno un file solo (validato). */
     faces: readonly CustomFontFace[];
+}
+
+/** Una scelta di font come si scrive nel design system: una voce di `SystemFont` o un `CustomFontDef`, scritto
+ *  direttamente dove serve — mai una `string` che rimanda altrove. */
+export type FontChoice = SystemFont | CustomFontDef;
+
+/** Una scelta di font risolta (`resolveFontChoice`). */
+export type ResolvedFontChoice = SystemFont | CustomFont;
+
+/** Forma piena di una faccia: un nome di file da solo è la regular. */
+function resolveFace(face: string | CustomFontFace): CustomFontFace {
+    return typeof face === 'string' ? { file: face, weight: 400, style: 'normal' } : face;
+}
+
+/** `FontChoice` → `ResolvedFontChoice`: `family` di serie uguale a `key`, facce in forma piena. */
+export function resolveFontChoice(choice: FontChoice): ResolvedFontChoice {
+    if (typeof choice === 'string') return choice;
+    return { key: choice.key, family: choice.family ?? choice.key, faces: choice.faces.map(resolveFace) };
 }
 
 /** La faccia di `faces` più vicina al peso `weight` fra quelle a stile normale (fra tutte, se
@@ -223,26 +249,12 @@ export function closestFace<F extends { weight: number; style: 'normal' | 'itali
     return best;
 }
 
-/** Una scelta di font — usata sia per `font.principale` (il font del sito) sia per ogni voce di
- *  `font.aggiuntivi` (un font aggiuntivo, servito ma non necessariamente attivo): una voce di
- *  `SystemFont`, oppure un `CustomFontDef` PIENO (key/family/faces), scritto direttamente — non
- *  una `string` che rimanda altrove. Niente indirezione da tenere allineata: il font custom è
- *  l'oggetto stesso, in qualunque dei due punti lo scrivi. */
-export type FontChoice = SystemFont | CustomFontDef;
-
-/** Key di una `FontChoice` — il valore dell'enum per un `SystemFont`, `.key` per un `CustomFontDef`. */
-export function choiceKey(choice: FontChoice): string {
+/** Key di una scelta — il valore dell'enum per un `SystemFont`, `.key` per un font custom. */
+export function choiceKey(choice: FontChoice | ResolvedFontChoice): string {
     return typeof choice === 'string' ? choice : choice.key;
 }
 
-/** `CustomFontVar` di una voce di `font.aggiuntivi`, in entrambe le forme di `FontChoice`. */
-function addonVar(entry: FontChoice): CustomFontVar {
-    const key = choiceKey(entry);
-    const family = typeof entry === 'string' ? SYSTEM_FONTS[entry].family : entry.family;
-    return { key, family, cssVar: `--fontFamily-${key}` };
-}
-
-/** Una sorgente `@font-face` da iniettare — un file di `SystemFont` o di un `CustomFontDef`,
+/** Una sorgente `@font-face` da iniettare — un file di `SystemFont` o di un font custom,
  *  sempre risolto in URL pubblico dallo stesso endpoint (`/cdn-cgi/font/:key/:index`, vedi
  *  `server/routes/system-font.ts`). */
 export interface FontFaceSource {
@@ -250,7 +262,7 @@ export interface FontFaceSource {
     weight: 400 | 700;
     style: 'normal' | 'italic';
     url: string;
-    /** Valore per `@font-face { src: url(...) format(...) }` — i 11 di sistema sono sempre `.ttf`
+    /** Valore per `@font-face { src: url(...) format(...) }` — i font di sistema sono sempre `.ttf`
      *  (`'truetype'`), un font custom può essere `.woff2`/`.woff`/`.otf`/`.ttf` (`fontFormatFor`
      *  sotto, derivato dall'estensione REALE del file). Un `format()` sbagliato non è solo
      *  cosmetico: un browser conforme scarta la sorgente SENZA scaricarla se dichiara un formato
@@ -267,39 +279,45 @@ function fontFormatFor(fileName: string): FontFaceSource['format'] {
     return 'truetype';
 }
 
-/** Un font custom raggiungibile da SCSS di progetto indipendentemente da `font.principale` — un
- *  `--fontFamily-<key>` per ogni voce di `font.aggiuntivi`, scelta o no come font attivo del sito. */
-export interface CustomFontVar {
-    key: string;
-    family: string;
-    /** Nome della custom property, es. `--fontFamily-accento`. */
-    cssVar: string;
-}
-
-/** Input di `resolveFonts` sotto — assemblato in `buildFinalConfig` (`siteBuilder.ts`) dai campi
- *  `font.principale`/`font.aggiuntivi` del design system attivo. */
+/** Input di `resolveFonts`: il gruppo `font` del design system risolto. */
 export interface AppFontConfig {
-    /** Font del sito, un solo campo per tutto (nessuna distinzione titoli/corpo — chi la vuole la
-     *  scrive in CSS, vedi `CustomFontDef`). Assente: font puro di sistema (`systemUiFonts()`). */
-    principale?: FontChoice;
-    /** Font aggiuntivi disponibili per QUESTO sito — self-hosted come gli 11 di sistema, stesso
-     *  endpoint, mai attivi di per sé (registrarne uno qui non lo rende il font del sito). */
-    aggiuntivi?: readonly FontChoice[];
+    /** Corpo del sito (`$font-family-base` di Bootstrap). Assente: lo stack di sistema di Bootstrap. */
+    principale?: ResolvedFontChoice;
+    /** Codice (`$font-family-monospace`: `code`, `pre`, `kbd`, `.font-monospace`). Assente: quello di Bootstrap. */
+    mono?: ResolvedFontChoice;
+    /** Titoli (`$headings-font-family` e `$display-font-family`). Assente: seguono il corpo. */
+    titoli?: ResolvedFontChoice;
+    /** Font aggiuntivi per chiave (camelCase): `.font-<chiave-kebab>` e `--bs-font-<chiave-kebab>`. */
+    aggiuntivi: Readonly<Record<string, ResolvedFontChoice>>;
 }
 
-/** Output di `resolveFonts`: quello che i consumer (AppearanceService, server.ts, ImgBuilderService) leggono
- *  davvero — mai il catalogo o `AppFontConfig` direttamente. */
+/** Output di `resolveFonts`: quello che i consumer (tema, ImgBuilderService, server) leggono davvero. Gli stack sono
+ *  già completi (font, famiglia generica, emoji); `null` = il ruolo resta quello di Bootstrap. */
 export interface ResolvedFonts {
-    /** Stack CSS per il browser (`--fontFamily`) — l'unico font del sito, corpo E titoli. */
-    webStack: string;
-    /** Sorgenti `@font-face` da iniettare: il font attivo PIÙ ogni voce di `font.aggiuntivi`
-     *  registrata — anche quelle non scelte come font del sito, per restare raggiungibili da SCSS
-     *  di progetto (vedi `customFontVars`). Deduplicate per chiave. Vuoto solo se non c'è alcuna
-     *  scelta e nessun `font.aggiuntivi` (font puro di sistema, es. `aria`). */
+    /** Stack del corpo, o `null`. */
+    principale: string | null;
+    /** Stack del codice, o `null`. */
+    mono: string | null;
+    /** Stack dei titoli, o `null`. */
+    titoli: string | null;
+    /** Stack di ogni font aggiuntivo, per chiave camelCase. */
+    aggiuntivi: Readonly<Record<string, string>>;
+    /** Sorgenti `@font-face` di ogni font scelto, una volta per key: per prime quelle del corpo (la faccia regular
+     *  del corpo è quella da precaricare). */
     fontFaces: readonly FontFaceSource[];
-    /** Un `--fontFamily-<key>` per ogni voce di `font.aggiuntivi` — sempre presente, scelta o no come
-     *  font attivo via `font.principale`. */
-    customFontVars: readonly CustomFontVar[];
+    /** Ogni `SystemFont` scritto nel gruppo `font`, una volta: i soli serviti al browser e ammessi da `og.testo`. */
+    systemFonts: readonly SystemFont[];
+    /** Ogni font custom del sito, una volta per key: serve all'endpoint dei file, alle og:image e a `og.testo`. */
+    customFonts: readonly CustomFont[];
+}
+
+/** Lo stack di sistema di Bootstrap per il corpo, quando il design system non sceglie `principale`: lo usano i consumer
+ *  che non leggono il CSS (le immagini generate nel browser). */
+const BOOTSTRAP_SANS_STACK = 'system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", "Noto Sans", "Liberation Sans", Arial, sans-serif, ' + EMOJI;
+
+/** Stack del corpo per chi non legge il CSS (le immagini generate nel browser): `principale`, o quello di Bootstrap. */
+export function bodyStack(fonts: ResolvedFonts): string {
+    return fonts.principale ?? BOOTSTRAP_SANS_STACK;
 }
 
 /** URL pubblico di una faccia — deve combaciare col routing di `server/routes/system-font.ts`
@@ -309,93 +327,42 @@ function fontFaceUrl(key: string, index: number): string {
     return `/cdn-cgi/font/${encodeURIComponent(key)}/${index}`;
 }
 
-/** Le sorgenti `@font-face` di UNA key già risolta (`SystemFont` o key custom) — `[]` se non
- *  risolve a nulla (chiave custom non presente nella mappa: nessun font caricato, non un crash —
- *  lo stack CSS a monte ha comunque il fallback emoji/generic-family). */
-function facesFor(key: string, customByKey: ReadonlyMap<string, CustomFontDef>): FontFaceSource[] {
-    if (isSystemFont(key)) {
-        const def = SYSTEM_FONTS[key];
-        return def.faces.map((face, index) => ({
-            family: def.family, weight: face.weight, style: face.style,
-            url: fontFaceUrl(key, index), format: fontFormatFor(face.file),
-        }));
+/** Famiglia, generica e facce di una scelta. `roleGeneric` è la famiglia generica di un font custom, che non la dichiara:
+ *  quella del ruolo in cui è scritto (monospace per `mono`, sans-serif altrove). */
+function describe(choice: ResolvedFontChoice, roleGeneric: Generic): { family: string; generic: Generic; faces: readonly { file: string; weight: 400 | 700; style: 'normal' | 'italic' }[] } {
+    if (typeof choice === 'string') {
+        const def = SYSTEM_FONTS[choice];
+        return { family: def.family, generic: def.generic, faces: def.faces };
     }
-    const def = customByKey.get(key);
-    if (!def) return [];
-    return def.faces.map((face, index) => ({
-        family: def.family, weight: face.weight, style: face.style,
-        url: fontFaceUrl(key, index), format: fontFormatFor(face.file),
-    }));
+    return { family: choice.family, generic: roleGeneric, faces: choice.faces };
 }
 
-/** Famiglia + famiglia generica CSS di una key già risolta — `null` se non risolve a nulla. */
-function familyAndGenericFor(
-    key: string, customByKey: ReadonlyMap<string, CustomFontDef>,
-): { family: string; generic: 'sans-serif' | 'serif' | 'monospace' } | null {
-    if (isSystemFont(key)) {
-        const def = SYSTEM_FONTS[key];
-        return { family: def.family, generic: def.generic };
-    }
-    const def = customByKey.get(key);
-    // Nessun generic dichiarabile per un font custom (il progetto non lo specifica): sans-serif,
-    // fallback neutro.
-    return def ? { family: def.family, generic: 'sans-serif' } : null;
-}
-
-/** Risolve `AppFontConfig` nel font effettivo. Pura: nessun accesso al filesystem — che i file
- *  dichiarati esistano davvero è compito del layer server (`canvas-fonts.ts`, che li registra all'avvio, e
- *  `system-font.ts`, con `fileExists` a runtime, non a costruzione). */
+/** Risolve il gruppo `font` nei dati del tema. Pura: nessun accesso al filesystem — che i file dichiarati esistano
+ *  davvero è compito del layer server (`canvas-fonts.ts`, che li registra all'avvio, e `system-font.ts`). */
 export function resolveFonts(config: AppFontConfig): ResolvedFonts {
-    const aggiuntivi = config.aggiuntivi ?? [];
-    const customByKey = new Map(
-        aggiuntivi.filter((c): c is CustomFontDef => typeof c !== 'string').map(c => [c.key, c])
-    );
-
-    const defaultChoice = config.principale;
-    if (defaultChoice == null) return systemUiFonts(aggiuntivi);
-
-    // Un `font.principale` custom è un CustomFontDef scritto DIRETTAMENTE qui, non una key che rimanda
-    // ad `font.aggiuntivi` — lo si registra comunque nella mappa di lookup locale, cosicché facesFor()/
-    // familyAndGenericFor() (che lavorano per key, indifferenti a dove una definizione è stata
-    // dichiarata) lo risolvano esattamente come farebbero per una voce di `font.aggiuntivi`.
-    if (typeof defaultChoice !== 'string') customByKey.set(defaultChoice.key, defaultChoice);
-    const defaultKey = choiceKey(defaultChoice);
-
-    const resolved = familyAndGenericFor(defaultKey, customByKey);
-    const webStack = resolved ? stack(`"${resolved.family}"`, resolved.generic) : SYSTEM_UI_STACK;
-    // fontFaces: il font scelto, PIÙ ogni `font.aggiuntivi` registrato (SystemFont o custom) — anche le
-    // voci "secondarie" mai scelte come font del sito restano servite e raggiungibili da SCSS
-    // (customFontVars sotto). Dedup per key: la stessa chiave non compare due volte.
-    const included = new Set<string>();
     const fontFaces: FontFaceSource[] = [];
-    const include = (key: string | undefined): void => {
-        if (key == null || included.has(key)) return;
-        included.add(key);
-        fontFaces.push(...facesFor(key, customByKey));
+    const customFonts = new Map<string, CustomFont>();
+    const systemFonts: SystemFont[] = [];
+    const included = new Set<string>();
+    const use = (choice: ResolvedFontChoice | undefined, roleGeneric: Generic): string | null => {
+        if (choice == null) return null;
+        const key = choiceKey(choice);
+        const { family, generic, faces } = describe(choice, roleGeneric);
+        if (!included.has(key)) {
+            included.add(key);
+            faces.forEach((face, index) => fontFaces.push({
+                family, weight: face.weight, style: face.style, url: fontFaceUrl(key, index), format: fontFormatFor(face.file),
+            }));
+            if (typeof choice === 'string') systemFonts.push(choice);
+            else customFonts.set(key, choice);
+        }
+        return stack(`"${family}"`, generic);
     };
-    include(defaultKey);
-    for (const c of aggiuntivi) include(choiceKey(c));
-
-    return {
-        webStack,
-        fontFaces,
-        customFontVars: aggiuntivi.map(addonVar),
-    };
-}
-
-/** Stack "nessuna scelta" — vedi `SYSTEM_UI_STACK` sopra. Usato da `resolveFonts()` quando il
- *  design system attivo non imposta `font.principale`: l'unico caso in cui il sito resta sui font
- *  dell'OS, di proposito. Eventuali `font.aggiuntivi` dichiarati (ma non scelti in `font.principale`)
- *  restano comunque serviti/raggiungibili da SCSS anche in questo caso — "nessuna opinione sul
- *  font" non vuol dire "nessun font disponibile". */
-function systemUiFonts(aggiuntivi: readonly FontChoice[] = []): ResolvedFonts {
-    const customByKey = new Map(
-        aggiuntivi.filter((c): c is CustomFontDef => typeof c !== 'string').map(c => [c.key, c])
-    );
-    const fontFaces = aggiuntivi.flatMap(c => facesFor(choiceKey(c), customByKey));
-    return {
-        webStack: SYSTEM_UI_STACK,
-        fontFaces,
-        customFontVars: aggiuntivi.map(addonVar),
-    };
+    // Il corpo per primo: la sua faccia regular è quella da precaricare (generate-statics).
+    const principale = use(config.principale, 'sans-serif');
+    const mono = use(config.mono, 'monospace');
+    const titoli = use(config.titoli, 'sans-serif');
+    const aggiuntivi = Object.fromEntries(
+        Object.entries(config.aggiuntivi).map(([nome, choice]) => [nome, use(choice, 'sans-serif') as string]));
+    return { principale, mono, titoli, aggiuntivi, fontFaces, systemFonts, customFonts: [...customFonts.values()] };
 }

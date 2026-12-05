@@ -445,7 +445,7 @@ s.Localization?.SupportedLanguages   // tipizzato; `s.Localizaton` non compila
 ```
 
 #### Personalizzare il font
-Catalogo e logica in `core/engine/font-system.ts` (Engine, non si tocca), scelta nel design system attivo (Dominio): è una decisione estetica come colore e pannello, non un file a parte. Un font del catalogo (`SystemFont`, 11 voci installate nel container) basta come valore diretto, nessun file da caricare:
+Come i colori: tre ruoli prendono il posto dei font di Bootstrap, gli aggiuntivi ne seguono le regole con una chiave tua. Catalogo e logica in `core/engine/font-system.ts` (Engine, non si tocca), scelta nel gruppo `font` del design system attivo (Dominio), mai in un file a parte né in una regola `font-family` scritta a mano su `body` o sui titoli:
 ```typescript
 // components/shared/design-systems/mio.design-system.ts
 import { extendDesignSystem } from '../../../core/engine/design-system-presets';
@@ -453,19 +453,27 @@ import { SystemFont } from '../../../core/engine/font-system';
 import { muroDesignSystem } from './engine/muro.design-system';
 
 export const mioDesignSystem = extendDesignSystem(muroDesignSystem, {
-    font: { principale: SystemFont.Roboto },   // sostituisce web E immagini OG, stesso file per entrambi
+    font: {
+        principale: SystemFont.Roboto,          // --bs-body-font-family: il corpo, e le og:image
+        titoli: SystemFont.NotoSerif,           // --bs-font-headings: h1-h6, .h1-.h6, .display-*
+        mono: SystemFont.JetBrainsMono,         // --bs-font-monospace: code, pre, .font-monospace
+        aggiuntivi: { firma: { key: 'firma', faces: ['Firma.woff2'] } },   // .font-firma e --bs-font-firma
+    },
 });
 ```
-Un font del progetto è un `CustomFontDef` **pieno**, scritto qui direttamente, mai una `string` che rimanda altrove (una stringa deve essere una voce vera di `SystemFont`):
-```bash
-mkdir -p fonts && cp MioFont.woff2 fonts/   # accanto a global-settings.json
+```html
+<p class="font-firma">…</p>   <span class="font-emoji">🎉</span>   <!-- .font-emoji c'è sempre: emoji a colori davanti al corpo -->
 ```
-```typescript
-export const mioDesignSystem = extendDesignSystem(muroDesignSystem, {
-    font: { principale: { key: 'brand', family: 'MioFont', faces: [{ file: 'MioFont.woff2', weight: 400, style: 'normal' }] } },
-});
+```scss
+.riquadro:hover { font-family: var(--bs-font-firma); }   // nello SCSS di progetto, dove una classe non basta
 ```
-Ogni formato vale anche per l'og:image, WOFF2 compreso, senza conversioni: il server registra il file nel canvas che disegna le anteprime, e nel container una faccia assente o rotta ferma l'avvio. Un file per peso e stile: due facce uguali fermano il build. In sviluppo, fuori dal container, l'immagine ripiega su un font di sistema (il badge resta misurato giusto). `validateDesignSystemPreset` rifiuta un `CustomFontDef` non valido: `faces[].file` è un nome di file nudo (niente cartelle, `..` o percorsi assoluti) con estensione `.ttf`, `.otf`, `.woff` o `.woff2`; `weight` 400 o 700; `style` `normal` o `italic`; `family` non vuota e senza `" \ ; { } < >` né a capo. Un secondo font raggiungibile da SCSS (`--fontFamily-<key>`) ma non attivo, es. per i titoli, va in `font.aggiuntivi`, mai in un campo a parte; testo e font dell'immagine OG, distinti da quelli del sito, si personalizzano con `og.testo` (es. un font titolazione tutto maiuscolo). Il font si legge all'avvio del server: un file sostituito in `fonts/` vuole un riavvio. Dettagli in [frontend/README.md](frontend/README.md), capitolo «Design system e tema» (Font, og:image), e in [DOCKER_README.md](DOCKER_README.md) §"Font custom".
+- **Ruolo assente** = il font di Bootstrap (titoli assenti = il font del corpo). **Chiavi** degli aggiuntivi in camelCase come la palette (`firmaAutore` → `.font-firma-autore`); `sansSerif`, `monospace`, `headings`, `emoji` sono riservate. Estendendo un preset, gli aggiuntivi si fondono chiave per chiave.
+- **Un font del progetto** è un `CustomFontDef` scritto lì dove si usa, mai una `string` che rimanda altrove (una stringa è una voce vera di `SystemFont`). `faces: ['MioFont.woff2']` è la regular; per altre facce `{ file, weight: 400 | 700, style: 'normal' | 'italic' }`, un file per peso e stile. `family` è facoltativa (vale la `key`). La stessa `key` in due campi è lo stesso font: definizioni diverse fermano il build. Il file va in `fonts/` accanto a `global-settings.json`; `faces[].file` è un nome nudo `.ttf`/`.otf`/`.woff`/`.woff2`.
+- **Licenza**: `fonts/*` è in `.gitignore`. Un font comprato di norma si usa ma non si ridistribuisce, e un repo lo ridistribuisce: resta fuori da git e si copia sul server come il `.local`. Un font libero (OFL, Apache) si versiona file per file con un'eccezione nel `.gitignore` del progetto, `!/fonts/MioFont.woff2`. Nel dubbio, fuori.
+- **Si serve solo ciò che il gruppo `font` dichiara**: `@font-face`, `/cdn-cgi/font` e og:image non conoscono altri font. Anche il `font` restituito da `og.testo` (testo e font dell'immagine OG distinti da quelli del sito, es. un titolazione tutto maiuscolo) dev'essere uno di quelli: se serve solo lì, lo dichiari fra gli aggiuntivi.
+- Ogni formato vale anche per l'og:image, WOFF2 compreso, senza conversioni; nel container una faccia assente o rotta ferma l'avvio, e un file sostituito in `fonts/` vuole un riavvio. In sviluppo, fuori dal container, l'immagine ripiega su un font di sistema.
+
+Dettagli in [frontend/README.md](frontend/README.md), capitolo «Design system e tema» (Font, og:image), e in [DOCKER_README.md](DOCKER_README.md) §"Font custom".
 
 #### Scegliere o personalizzare un design system (tema, colori, chrome)
 Per scrivere un design system basta sapere QUALI valori impostare, non COME lavora il motore colore (OKLCH, contrasto WCAG). Tutto l'aspetto (il colore del brand, `colori.brand`, che senza vale il blu di Bootstrap; tono chiaro/scuro, contenuto incorniciato in un pannello o a filo sfondo, sfondo di navbar e footer, quali pagine mostrano navbar/footer/breadcrumb, colori aggiuntivi) lo decide un **design system**, che scegli o scrivi in codice, mai nel JSON. Senza design system valgono i default dell'Engine, cioè `aria`: tono dall'OS, pannello chiaro, font di sistema.

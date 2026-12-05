@@ -120,7 +120,7 @@ Cosa va nel template HTML (classi Bootstrap):
 - Componenti (`card`, `alert`, `btn`, `spinner-border`, `badge`, `list-group`)
 - Responsive (`col-md-6`, `d-none d-lg-block`)
 
-Gli stili sono in SCSS, con un punto di partenza: `src/styles.scss`. Le fondamenta dell'Engine (Bootstrap compilato coi colori del design system, token, layout, accessibilità: `styles/engine/bootstrap.scss` e `styles/engine/base`) sono cablate dalla build (`angular.json → "styles"`) e caricate in ogni caso: non compaiono in `styles.scss` e non si rompono per sbaglio. A te restano `src/styles.scss` (l'entry), `src/styles/app/` (i tuoi partial, importati con `@use 'app/...'`) e lo strato opzionale dell'Engine. La scelta del font è del design system attivo (§«Font: `SystemFont` + `font.aggiuntivi`»).
+Gli stili sono in SCSS, con un punto di partenza: `src/styles.scss`. Le fondamenta dell'Engine (Bootstrap compilato coi colori del design system, token, layout, accessibilità: `styles/engine/bootstrap.scss` e `styles/engine/base`) sono cablate dalla build (`angular.json → "styles"`) e caricate in ogni caso: non compaiono in `styles.scss` e non si rompono per sbaglio. A te restano `src/styles.scss` (l'entry), `src/styles/app/` (i tuoi partial, importati con `@use 'app/...'`) e lo strato opzionale dell'Engine. La scelta del font è del design system attivo (§«Font: tre ruoli e gli aggiuntivi, come i colori»).
 
 In `styles.scss`:
 - `@use 'engine/nav'`: strato opzionale dell'Engine per navbar/footer/dropdown. Per un menu con un tuo stile grafico, commenta questa riga e scrivi il tuo (es. in `styles/app/_nav.scss`): gli stili nav agiscono su classi globali (`.nav-link`, `.navbar .dropdown-menu`…) rese dal componente, e si ridipingono dai tuoi file. L'opt-out è a livello di CSS: il markup della navbar resta del componente Engine.
@@ -569,7 +569,7 @@ A runtime non si scrive CSS di colore: il tono lo porta l'attributo `data-bs-the
 Ogni design system, condiviso o di progetto, si scrive con `extendDesignSystem(base, patch)`:
 - `base` è `emptyDesignSystem` (nessun campo), un preset condiviso o un altro design system;
 - `patch` è un oggetto raggruppato per area (`tono`, `colori`, `navbar`…) oppure una funzione `(risolto) => patch` che riceve la base già risolta;
-- dentro un gruppo la patch si fonde campo per campo con la base, anche in `colori.palette` e in ogni ruolo di `ruoloPagina`; `undefined` vale "non specificato" e lascia il valore della base; `font.aggiuntivi` (un array) sostituisce quello della base; una voce di palette ereditata resta, non si toglie.
+- dentro un gruppo la patch si fonde campo per campo con la base, anche in `colori.palette` e in ogni ruolo di `ruoloPagina`; `undefined` vale "non specificato" e lascia il valore della base; anche `font.aggiuntivi` si fonde chiave per chiave; una voce di palette o di `font.aggiuntivi` ereditata resta, non si toglie.
 
 ```typescript
 // components/shared/design-systems/clienteX.design-system.ts
@@ -589,7 +589,7 @@ buildSite({ shell: { designSystem: clienteX } });
 
 Contratto:
 - **Tipi.** Un nome di campo sbagliato o un valore fuori elenco è un errore di `tsc`, con la patch-oggetto come con la patch-funzione (radice, gruppi, ruoli).
-- **Validazione.** `validateDesignSystemPreset` gira a ogni risoluzione (in `buildSite` e in `generate:statics`) e ferma tutto con un messaggio in italiano su: valore fuori elenco (con l'elenco ammesso), booleano che non è booleano, `og.testo` che non è una funzione, `smoke.opacity` non finita o fuori da 0–1, `font.scala` non numerica o fuori da 0.875–1.5, `breadcrumb.maxVoci` che non è un intero ≥ 3 né `'none'`, un colore fuori da `colori.campioni` quando c'è (§«Campionario»), campo sconosciuto (radice, gruppo, ruolo), `ruoloPagina.naked`, nome di palette non ammesso (§«Colori»), font non valido (§«Font: `SystemFont` + `font.aggiuntivi`»), hex non validi. Un design system nuovo non vuole uno spec dedicato: la struttura la garantisce questa validazione, e il contrasto di una palette specifica è contenuto che il progetto cambia a piacere.
+- **Validazione.** `validateDesignSystemPreset` gira a ogni risoluzione (in `buildSite` e in `generate:statics`) e ferma tutto con un messaggio in italiano su: valore fuori elenco (con l'elenco ammesso), booleano che non è booleano, `og.testo` che non è una funzione, `smoke.opacity` non finita o fuori da 0–1, `font.scala` non numerica o fuori da 0.875–1.5, `breadcrumb.maxVoci` che non è un intero ≥ 3 né `'none'`, un colore fuori da `colori.campioni` quando c'è (§«Campionario»), campo sconosciuto (radice, gruppo, ruolo), `ruoloPagina.naked`, nome di palette non ammesso (§«Colori»), font non valido (§«Font: tre ruoli e gli aggiuntivi, come i colori»), hex non validi. Un design system nuovo non vuole uno spec dedicato: la struttura la garantisce questa validazione, e il contrasto di una palette specifica è contenuto che il progetto cambia a piacere.
 
 **Gli 8 preset condivisi** (`components/shared/design-systems/engine/`, Engine: al merge vince il template) sono pappa pronta: si estendono con `extendDesignSystem`, o si copiano in un file di progetto in `components/shared/design-systems/` per farne un design system tuo. Non si modificano sul posto.
 
@@ -645,8 +645,10 @@ Ogni campo è facoltativo; il default è quello che vale senza design system. Og
 | `iconeSocial` | `'marchio'` / `'tema'` | `'marchio'` | Pastiglie di social, WhatsApp e Telegram: colori ufficiali della rete o quelli del tema (§«`app-social-link`») |
 | `lightboxArrotondato` | `boolean` | `true` | Angoli arrotondati sull'immagine ingrandita |
 | `smoke` | `{ enable, color, opacity?, intensita? }` | spento | Effetto di particelle di sfondo (§«Effetto smoke») |
-| `font.principale` | `SystemFont` o `CustomFontDef` | font di sistema | Font del sito, web e og:image (§«Font: `SystemFont` + `font.aggiuntivi`») |
-| `font.aggiuntivi` | `FontChoice[]` | `[]` | Font serviti e raggiungibili da SCSS, non attivi |
+| `font.principale` | `SystemFont` o `CustomFontDef` | font di sistema | Font del corpo (`--bs-body-font-family`) e delle og:image (§«Font: tre ruoli e gli aggiuntivi, come i colori») |
+| `font.mono` | `SystemFont` o `CustomFontDef` | monospace di Bootstrap | `--bs-font-monospace`: codice e `.font-monospace` |
+| `font.titoli` | `SystemFont` o `CustomFontDef` | il font del corpo | `--bs-font-headings`: `h1`-`h6` e `.display-*` |
+| `font.aggiuntivi` | `{ chiave: FontChoice }` | `{}` | `.font-<chiave>` e `--bs-font-<chiave>` |
 | `font.scala` | numero fra 0.875 e 1.5 | `1` | Moltiplica la base del rem: testo, titoli, spazi e controlli crescono insieme |
 | `og.testo` | `(input) => { title, subtitle, font? }` | assente | Testo e font riservati all'og:image |
 | `ruoloPagina` | `Record<ruolo, SpecRuoloPagina>` | `{}` | Comportamento per ruolo di pagina (§«Ruoli di Pagina (`layout.role`)») |
@@ -839,40 +841,56 @@ Per viste in cui lo scroll di pagina spezzerebbe l'esperienza (mappe, giochi, da
 
 Lato pagina serve una cosa: l'elemento radice del componente cresce con `flex-grow-1` (o `h-100`). L'Engine dà già `display: block` all'host di ogni pagina e, in full-bleed, costruisce la catena flex fino al viewport adattandosi a navbar, footer e orientamento, anche in SSR.
 
-### Font: `SystemFont` + `font.aggiuntivi`
+### Font: tre ruoli e gli aggiuntivi, come i colori
 
-`generate:statics` mette in `index.html` un `<link rel="preload" as="font">` per la sola faccia regolare del font principale (riconoscibile da `data-statics="font-preload"`, tolto e rimesso a ogni build): con `font-display: swap` il testo comparirebbe nel font di ripiego e salterebbe a quello vero appena scaricato; dichiararlo prima del CSS lo fa partire subito. Con un font di sistema puro (nessuna faccia) il tag non c'è.
+I font funzionano come i colori: tre ruoli prendono il posto dei font di Bootstrap, e gli aggiuntivi ne seguono le regole con una chiave tua. Tutto si dichiara nel gruppo `font` del design system e si compila dentro Bootstrap (`styles/engine/bootstrap.scss`): nessuna variabile parallela, nessun file a parte.
 
-Lo stesso salto (FOUT) sposta anche le righe sotto (CLS), perché il font di ripiego e quello vero non occupano lo stesso spazio: `generate:statics` (`font-fallback-metrics.ts`) calcola, dai file font reali, una `@font-face` di fallback per `font.principale` — uno dei Liberation del catalogo (metric-compatibili con Arial/Helvetica/Courier), scalato con `size-adjust` e riproporzionato con `ascent-override`/`descent-override`/`line-gap-override` sulle proporzioni del font vero (stessa tecnica di strumenti come Fontaine, CSS Fonts Module Level 5) — e lo inserisce nello stack di `--fontFamily` subito dopo il font vero: `"Roboto", "Roboto Fallback", sans-serif, ...`. Il fallback resta lo stesso, sganciato dal peso/stile richiesto: una `@font-face` sola copre regular/bold/italic. Non calcolabile (font di sistema non installati, `font.principale` assente, già un Liberation, metriche implausibili) → nessuna `@font-face` in più, `--fontFamily` resta quello di sempre: `font-display: swap` da solo, come prima di questa leva. Riguarda solo `font.principale`: `font.aggiuntivi` non ha un punto d'uso garantito (mai attivo di per sé) su cui il salto sia certo.
+| Campo | Prende il posto di | Cosa cambia | Assente |
+| :--- | :--- | :--- | :--- |
+| `font.principale` | `$font-family-base` → `--bs-body-font-family` | Corpo e tutto ciò che eredita; il font delle og:image | Lo stack di sistema di Bootstrap |
+| `font.mono` | `$font-family-monospace` → `--bs-font-monospace` | `code`, `pre`, `kbd`, `samp`, `.font-monospace`, l'editor Markdown | Lo stack monospace di Bootstrap |
+| `font.titoli` | `$headings-font-family`, `$display-font-family` → `--bs-font-headings` | `h1`-`h6`, `.h1`-`.h6`, `.display-*` | Il font del corpo |
+| `font.aggiuntivi` | — | Un record `{ chiave: font }`: ogni voce dà la classe `.font-<chiave>` e la variabile `--bs-font-<chiave>` | Nessuna voce |
 
-**`font.principale`** è il font dell'intero sito, corpo e titoli, web e og:image: una voce di `SystemFont` oppure un `CustomFontDef` scritto per intero lì dove si sceglie. Assente: il font di sistema del visitatore, senza self-hosting. Una stringa deve essere una voce vera di `SystemFont`.
-
-`SystemFont` è un catalogo di 11 font installati nel container (`FONT_PACKAGES` in `frontend/Dockerfile`): Roboto, Noto, NotoSerif, Liberation, LiberationSerif, LiberationMono, DejaVu, DejaVuSerif, DejaVuMono, OpenSans, JetBrainsMono. Sono self-hosted: il browser riceve i file reali via `@font-face` dall'endpoint `/cdn-cgi/font/:key/:index` (`server/routes/system-font.ts`), e le og:image disegnano lo stesso file, registrato dal suo percorso (`server/canvas-fonts.ts`). La build Docker lo garantisce: `scripts/checks/system-fonts-installed.ts` legge da ogni file di ogni `SystemFont`, e del font emoji, famiglia, peso e stile, li confronta con la dichiarazione e registra il file nel motore che disegna le og:image; un file diverso da quello dichiarato o che non si apre ferma il build.
-
-**`font.aggiuntivi`** è un array di `FontChoice` (voci di `SystemFont` o `CustomFontDef`) serviti e raggiungibili da SCSS con `--fontFamily-<key>`, senza diventare il font del sito; estendendo un design system l'array sostituisce quello della base. Il font attivo si legge con `var(--fontFamily)`. Un font diverso sui titoli non è un campo: si registra in `font.aggiuntivi` e si scrive la regola CSS nel progetto.
-
-**`font.scala`** (numero, default `1`) moltiplica la base del rem: `html { font-size }` diventa `scala × 100%` (`--fontScala`, `_base.scss`), quindi in percentuale sopra la dimensione che l'utente ha scelto nel browser, mai in px. Tutto ciò che è in rem cresce insieme, nella stessa proporzione: corpo, titoli, `--fs-sm`/`--fs-xs`, spazi (`--space-*`), `--touchTarget` e pastiglie. È la leva per un font con l'occhio piccolo (un Garamond a 16px si legge come un sans da 13px): alzare solo `--bs-body-font-size` lascerebbe indietro i gradini in rem fissi, con un corpo più grande degli `h6`. Ammesso fra 0.875 (sotto, il corpo scende verso `--fs-xs`) e 1.5; breakpoint e misure in px non cambiano.
+Ogni valore è una voce di `SystemFont` o un `CustomFontDef`. Le chiavi degli aggiuntivi sono camelCase ASCII come i nomi di `colori.palette` (`firmaAutore` → `.font-firma-autore`, `--bs-font-firma-autore`); `sansSerif`, `monospace`, `headings` ed `emoji` sono già di Bootstrap o dell'Engine e vengono rifiutate. Accanto alle classi di serie di Bootstrap c'è `.font-emoji` (`--bs-font-emoji`): le emoji a colori del sistema davanti al font del corpo.
 
 ```typescript
-// components/shared/design-systems/con-titoli.design-system.ts (import di extendDesignSystem e cartaDesignSystem come in clienteX)
+// components/shared/design-systems/editoriale.design-system.ts (import di extendDesignSystem e cartaDesignSystem come in clienteX)
 import { SystemFont } from '../../../core/engine/font-system';
 
-export const conTitoli = extendDesignSystem(cartaDesignSystem, {
+export const editoriale = extendDesignSystem(cartaDesignSystem, {
     font: {
-        principale: { key: 'brand', family: 'MiaFontBrand', faces: [{ file: 'MiaFontBrand.woff2', weight: 400, style: 'normal' }] },
-        aggiuntivi: [SystemFont.Roboto],   // --fontFamily-Roboto per lo SCSS di progetto
+        titoli: SystemFont.OpenSans,
+        mono: SystemFont.JetBrainsMono,
+        aggiuntivi: { firma: { key: 'firma', faces: ['Firma.woff2'] } },   // .font-firma, --bs-font-firma
     },
 });
 ```
+```html
+<blockquote class="font-firma">…</blockquote>
+<div class="font-monospace">…</div>
+```
 ```scss
-// styles/app/_brand.scss
-h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 { font-family: var(--fontFamily-Roboto); }
+// styles/app/_brand.scss: una regola che le classi non coprono
+.card:hover .titolo { font-family: var(--bs-font-firma); }
 ```
 
-**`CustomFontDef`**, in `font.principale` o in `font.aggiuntivi`:
-- `key`: `[a-zA-Z0-9_-]+`, diversa da ogni voce di `SystemFont`, non ripetuta dentro `font.aggiuntivi`;
-- `family`: non vuota, senza `"`, `\`, `;`, `{`, `}`, `<`, `>` né a capo;
-- `faces`: almeno una; `file` è il nome di un file (niente cartelle, `/`, `\` o `..`) con estensione `.ttf`, `.otf`, `.woff` o `.woff2`; `weight` 400 o 700; `style` `'normal'` o `'italic'`; un file per peso e stile (due file con lo stesso peso e stile fermano il build: uno sparirebbe senza dirlo; i `latin` e `latin-ext` di Google Fonts vanno uniti in un file). Di solito basta la regular: browser e og:image sintetizzano bold e italic mancanti. Ogni formato vale anche per l'og:image, WOFF2 compreso, senza conversioni (vedi «Font e misura del testo» sotto).
+Si serve solo ciò che il design system dichiara: `@font-face`, l'endpoint `/cdn-cgi/font` e le og:image conoscono i font del gruppo `font`, nessun altro. Estendendo un design system, `aggiuntivi` si fonde chiave per chiave come la palette: una voce ereditata resta, non si toglie.
+
+`generate:statics` mette in `index.html` un `<link rel="preload" as="font">` per la sola faccia regolare del font principale (riconoscibile da `data-statics="font-preload"`, tolto e rimesso a ogni build): con `font-display: swap` il testo comparirebbe nel font di ripiego e salterebbe a quello vero appena scaricato; dichiararlo prima del CSS lo fa partire subito. Con un font di sistema puro (nessuna faccia) il tag non c'è.
+
+Lo stesso salto (FOUT) sposta anche le righe sotto (CLS), perché il font di ripiego e quello vero non occupano lo stesso spazio: `generate:statics` (`font-fallback-metrics.ts`) calcola, dai file font reali, una `@font-face` di fallback per `font.principale` — uno dei Liberation del catalogo (metric-compatibili con Arial/Helvetica/Courier), scalato con `size-adjust` e riproporzionato con `ascent-override`/`descent-override`/`line-gap-override` sulle proporzioni del font vero (stessa tecnica di strumenti come Fontaine, CSS Fonts Module Level 5) — e lo inserisce nello stack del corpo subito dopo il font vero: `"Roboto", "Roboto Fallback", sans-serif, ...`. Il fallback resta lo stesso, sganciato dal peso/stile richiesto: una `@font-face` sola copre regular/bold/italic. Non calcolabile (font di sistema non installati, `font.principale` assente, già un Liberation, metriche implausibili) → nessuna `@font-face` in più: `font-display: swap` da solo. Riguarda solo `font.principale`, l'unico usato su ogni pagina.
+
+`SystemFont` è un catalogo di 11 font installati nel container (`FONT_PACKAGES` in `frontend/Dockerfile`): Roboto, Noto, NotoSerif, Liberation, LiberationSerif, LiberationMono, DejaVu, DejaVuSerif, DejaVuMono, OpenSans, JetBrainsMono. Sono self-hosted: il browser riceve i file reali via `@font-face` dall'endpoint `/cdn-cgi/font/:key/:index` (`server/routes/system-font.ts`), e le og:image disegnano lo stesso file, registrato dal suo percorso (`server/canvas-fonts.ts`). La build Docker lo garantisce: `scripts/checks/system-fonts-installed.ts` legge da ogni file di ogni `SystemFont`, e del font emoji, famiglia, peso e stile, li confronta con la dichiarazione e registra il file nel motore che disegna le og:image; un file diverso da quello dichiarato o che non si apre ferma il build.
+
+**`font.scala`** (numero, default `1`) moltiplica la base del rem: `html { font-size }` diventa `scala × 100%` (`--fontScala`, `_base.scss`), quindi in percentuale sopra la dimensione che l'utente ha scelto nel browser, mai in px. Tutto ciò che è in rem cresce insieme, nella stessa proporzione: corpo, titoli, `--fs-sm`/`--fs-xs`, spazi (`--space-*`), `--touchTarget` e pastiglie. È la leva per un font con l'occhio piccolo (un Garamond a 16px si legge come un sans da 13px): alzare solo `--bs-body-font-size` lascerebbe indietro i gradini in rem fissi, con un corpo più grande degli `h6`. Ammesso fra 0.875 (sotto, il corpo scende verso `--fs-xs`) e 1.5; breakpoint e misure in px non cambiano.
+
+**`CustomFontDef`**, in qualunque campo del gruppo `font`:
+- `key`: `[a-zA-Z0-9_-]+`, diversa da ogni voce di `SystemFont`. La stessa `key` in due campi è lo stesso font: le due definizioni devono coincidere, o il build si ferma;
+- `family`: facoltativa, vale la `key`; se c'è, non vuota, senza `"`, `\`, `;`, `{`, `}`, `<`, `>` né a capo;
+- `faces`: almeno una. Un nome di file da solo (`'Firma.woff2'`) è la regular, peso 400 stile normale; per le altre si scrive `{ file, weight, style }`. `file` è il nome di un file (niente cartelle, `/`, `\` o `..`) con estensione `.ttf`, `.otf`, `.woff` o `.woff2`; `weight` 400 o 700; `style` `'normal'` o `'italic'`; un file per peso e stile (due file con lo stesso peso e stile fermano il build: uno sparirebbe senza dirlo; i `latin` e `latin-ext` di Google Fonts vanno uniti in un file). Di solito basta la regular: browser e og:image sintetizzano bold e italic mancanti. Ogni formato vale anche per l'og:image, WOFF2 compreso, senza conversioni (vedi «Font e misura del testo» sotto).
+
+Un `CustomFontDef` senza generica dichiarabile prende quella del ruolo: `monospace` in `font.mono`, `sans-serif` altrove.
 
 **Dove stanno i file custom.** Nella cartella `fonts/` accanto a `global-settings.json`, alla radice del progetto, senza passare dal mapping degli asset.
 - In produzione la cartella è un volume Docker (`BR1_FONTS_DIR`, vedi [DOCKER_README.md](../DOCKER_README.md)); il server ne registra i file all'avvio, e nel container una faccia che manca o non si apre ferma l'avvio.
@@ -880,9 +898,11 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 { font-family: var(--fontFa
 - In dev su Windows i font di sistema (`/cdn-cgi/font/<Nome>/…`) rispondono 404: sono installati nel container, non sulla macchina di sviluppo.
 - I font delle og:image si registrano una volta per processo: dopo aver sostituito un file in `fonts/`, riavvia il server.
 
+**Licenza: la cartella non va su git di serie.** `.gitignore` ignora `fonts/*`: un font comprato di solito si può usare sul sito ma non ridistribuire, e un repo pubblico (o un repo che un giorno lo diventa) lo ridistribuirebbe. Il file si copia a mano sul server, nella `fonts/` del checkout (o nella cartella di `BR1_FONTS_DIR`), come il `.local`. Un font libero (OFL, Apache) si può versionare file per file, con un'eccezione nel `.gitignore` del progetto: `!/fonts/Firma.woff2`. Nel dubbio sulla licenza, il file resta fuori.
+
 La `family` di un `CustomFontDef` è un'etichetta, sui due lati: nel browser `@font-face` la lega all'URL del file, nelle og:image il server registra il file sotto un nome interno (`br1-<key>`). Il nome scritto dentro il file non conta mai, e un font installato con lo stesso nome non può prenderne il posto.
 
-I consumer (`AppearanceService`, `server.ts`, `ImgBuilderService`, `PreviewBuilder`) leggono `ContestoSito.config.fonts`, il risultato di `resolveFonts()`, mai il design system direttamente.
+I consumer (`theme-scss.ts`, `server.ts`, `ImgBuilderService`, `PreviewBuilder`) leggono `ContestoSito.config.fonts`, il risultato di `resolveFonts()`, mai il design system direttamente.
 
 ### Effetto smoke
 
@@ -931,14 +951,14 @@ Il risultato si cacha su disco come le miniature di `/cdn-cgi/asset`: PNG la car
 
 Una funzione che riceve `{ title, subtitle, font }` (il font attivo già risolto) e restituisce `{ title, subtitle, font? }` riservati all'og:image: `<title>`, SEO e screen reader restano sul testo reale, e il resto del sito sul suo font. Serve a un font di titolazione tutto maiuscolo o con un set di glifi ridotto. Assente: titolo e sottotitolo così come sono, nel font del sito.
 
-Il `font` restituito deve essere una voce di `SystemFont` o un font custom del catalogo (`font.principale` o `font.aggiuntivi`, riconosciuto per `key`); un valore diverso si ignora (resta il font del sito) con un avviso nel log, una volta per processo per ogni valore distinto.
+Il `font` restituito deve essere uno dei font dichiarati nel gruppo `font` del design system (un ruolo o un aggiuntivo, riconosciuto per `key`): è anche l'elenco dei font che il server conosce. Un valore diverso si ignora (resta il font del sito) con un avviso nel log, una volta per processo per ogni valore distinto.
 
 ```typescript
 // import { type CustomFontDef } from '../../../core/engine/font-system';
-const titolazione: CustomFontDef = { key: 'titolazione', family: 'MiaTitolazione', faces: [{ file: 'MiaTitolazione.woff2', weight: 400, style: 'normal' }] };
+const titolazione: CustomFontDef = { key: 'titolazione', family: 'MiaTitolazione', faces: ['MiaTitolazione.woff2'] };
 
 export const editoriale = extendDesignSystem(cartaDesignSystem, {
-    font: { aggiuntivi: [titolazione] },
+    font: { aggiuntivi: { titolazione } },
     og: { testo: ({ title, subtitle }) => ({ title: title.toUpperCase(), subtitle, font: titolazione }) },
 });
 ```
@@ -1033,7 +1053,7 @@ site.aspetto.colori.vividezza;      // 0 | 0.5 | 1 (da colori.superfici)
 // fuori da aspetto
 site.appName; site.version;
 site.colorTema;                     // il brand, = site.aspetto.colori.brand
-site.fonts;                         // font risolto: stack web/server, @font-face, --fontFamily-<key>
+site.fonts;                         // font risolti: stack dei ruoli e degli aggiuntivi, @font-face, SystemFont e font custom usati
 site.legalPages;                    // le pagine legali che l'Engine genera
 site.cookiePolicy;                  // PageType della Cookie Policy, o null
 site.homePage; site.loginPage;      // loginPage null con il login spento in Features

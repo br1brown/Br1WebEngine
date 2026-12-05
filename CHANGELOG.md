@@ -2,6 +2,21 @@
 
 Cosa cambia nel template tra una versione e l'altra. Per un figlio: cosa aspettarsi al merge dal template.
 
+### Font come i colori: tre ruoli che prendono il posto di Bootstrap, aggiuntivi con classe e variabile (breaking)
+
+- Il gruppo `font` del design system ha tre ruoli che entrano in Bootstrap come i colori: `principale` → `$font-family-base` (`--bs-body-font-family`), `mono` → `$font-family-monospace` (`--bs-font-monospace`: `code`, `pre`, `kbd`, `.font-monospace`), `titoli` → `$headings-font-family`/`$display-font-family` (`--bs-font-headings`: `h1`-`h6`, `.display-*`). Un ruolo assente lascia il font di Bootstrap; senza `titoli`, i titoli seguono il corpo. Prima un font diverso sui titoli voleva un aggiuntivo e una regola CSS scritta a mano nel progetto.
+- `font.aggiuntivi` diventa un record `{ chiave: font }`, con le chiavi in camelCase come la palette: ogni voce dà la classe `.font-<chiave>` e la variabile `--bs-font-<chiave>`, compilate nelle utility di Bootstrap, accanto a `.font-monospace` e alla nuova `.font-emoji` (emoji a colori del sistema davanti al corpo). Estendendo un design system gli aggiuntivi si fondono chiave per chiave, come la palette.
+- `CustomFontDef` più corto: `family` è facoltativa (vale la `key`) e una faccia può essere solo il nome del file (`faces: ['Mio.woff2']` = regular). La stessa `key` usata in due campi deve avere la stessa definizione.
+- Si serve solo ciò che il design system dichiara: `@font-face`, l'endpoint `/cdn-cgi/font` e le og:image conoscono i font del gruppo `font` e nessun altro. Un `SystemFont` del catalogo non dichiarato risponde 404, e il `font` di `og.testo` dev'essere uno dei font dichiarati (prima bastava una voce qualunque di `SystemFont`).
+- Documentata la licenza dei font custom: `fonts/` resta in `.gitignore` (un font comprato di norma non si ridistribuisce, e un repo lo ridistribuisce); un font libero si versiona file per file con un'eccezione nel `.gitignore` del progetto.
+
+Al merge
+- Breaking, `--fontFamily` e `--fontFamily-<key>` non esistono più: nello SCSS di progetto `var(--fontFamily)` diventa `var(--bs-body-font-family)`, `var(--fontFamily-<Key>)` diventa `var(--bs-font-<chiave>)` dell'aggiuntivo corrispondente. Una regola `font-family` scritta a mano su `h1`-`h6` si toglie in favore di `font.titoli`.
+- Breaking, `font.aggiuntivi: [SystemFont.Roboto, mioFont]` diventa `font.aggiuntivi: { roboto: SystemFont.Roboto, mio: mioFont }`: la chiave è il nome della classe e della variabile.
+- Breaking, se `og.testo` restituiva un font non dichiarato nel gruppo `font`: aggiungilo fra gli aggiuntivi, o il server lo ignora con un avviso.
+- Cambi di API, se il progetto le usava: `SiteConfig.customFontsCatalog`, `webStack`, `customFontVars`, `systemUiFonts`, `SYSTEM_UI_STACK` eliminati. `ResolvedFonts` porta `principale`/`mono`/`titoli` (stack o `null`), `aggiuntivi`, `fontFaces`, `systemFonts` e `customFonts`; lo stack del corpo si ottiene con `bodyStack(fonts)`.
+- `system-font-endpoint.spec.ts` legge il font servito dal design system attivo invece di nominare Roboto.
+
 ### og:image disegnate con un canvas: WOFF2 senza conversioni, emoji a colori, immagini del browser nel font del sito
 
 - Il testo delle og:image non passa più da un SVG disegnato da sharp (librsvg, fontconfig), ma da un canvas 2D lato server (`@napi-rs/canvas`, Skia): lo stesso modello del canvas del browser. L'impaginazione produce operazioni di disegno e un solo pittore (`services/img-draw.ts`) le disegna sui due lati. sharp resta per la foto di sfondo, la composizione e la codifica.

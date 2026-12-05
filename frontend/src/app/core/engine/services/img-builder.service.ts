@@ -1,6 +1,6 @@
 import { Injectable, inject } from '@angular/core';
 import { AppearanceService } from './appearance.service';
-import { SystemFont, systemFontWebStack } from '../font-system';
+import { bodyStack, SystemFont, systemFontWebStack } from '../font-system';
 import { ContestoSito } from '../../../site';
 import { cssFont, measureWith, paintOps, type DrawOp, type MeasureFn } from './img-draw';
 import { injectIsBrowser } from '../utils/platform';
@@ -168,7 +168,7 @@ export interface PillOverlayOptions extends Omit<PillOptions, 'x' | 'y' | 'ancho
     margin?: number;
     /** Larghezza massima del pill. Default: larghezza canvas - margin * 2. */
     maxWidth?: number;
-    /** Stack font del pill. Default: il font del sito (`webStack`). */
+    /** Stack font del pill. Default: il font del corpo del sito. */
     fontFamily?: string;
 }
 
@@ -234,7 +234,7 @@ export interface CaptionOverlayOptions extends Omit<CaptionOptions, 'canvasW' | 
     scrimColor?: string;
     /** Ruolo colore (bottone/CTA) da usare al posto del brand puro. Default: assente. */
     colorRole?: 'primary' | 'secondary';
-    /** Stack font della caption. Default: il font del sito (`webStack`). */
+    /** Stack font della caption. Default: il font del corpo del sito. */
     fontFamily?: string;
 }
 
@@ -325,7 +325,7 @@ export class ImgBuilderService {
         pillOpts: PillOverlayOptions,
         imgOpts: ImageCanvasOptions = {},
     ): Promise<HTMLCanvasElement> {
-        const fontFamily = pillOpts.fontFamily ?? ContestoSito.config.fonts.webStack;
+        const fontFamily = pillOpts.fontFamily ?? bodyStack(ContestoSito.config.fonts);
         await ImgBuilderService.loadFonts(fontFamily);
         const { baseImg, width, height, canvas, ctx } = await this.prepareBaseCanvas(imageSrc, imgOpts);
 
@@ -355,7 +355,7 @@ export class ImgBuilderService {
         captionOpts: CaptionOverlayOptions,
         imgOpts: ImageCanvasOptions = {},
     ): Promise<HTMLCanvasElement> {
-        const fontFamily = captionOpts.fontFamily ?? ContestoSito.config.fonts.webStack;
+        const fontFamily = captionOpts.fontFamily ?? bodyStack(ContestoSito.config.fonts);
         await ImgBuilderService.loadFonts(fontFamily);
         const { baseImg, width, height, canvas, ctx } = await this.prepareBaseCanvas(imageSrc, imgOpts);
 
@@ -376,7 +376,7 @@ export class ImgBuilderService {
     ): Promise<HTMLCanvasElement> {
         const width = imgOpts.width ?? 1200;
         const fontSize = captionOpts.fontSize ?? Math.round(width * 0.04);
-        const fontFamily = captionOpts.fontFamily ?? ContestoSito.config.fonts.webStack;
+        const fontFamily = captionOpts.fontFamily ?? bodyStack(ContestoSito.config.fonts);
         await ImgBuilderService.loadFonts(fontFamily);
         const font = cssFont(fontFamily);
         const lineHeight = captionOpts.lineHeight ?? 1.3;
@@ -469,7 +469,7 @@ export class ImgBuilderService {
             fontSize: opts.fontSize ?? 40,
             // opts.fontFamily è una voce di SystemFont: va risolta nello stack CSS reale,
             // altrimenti il canvas riceve la chiave (es. "Roboto") invece del font stack.
-            fontFamily: opts.fontFamily ? systemFontWebStack(opts.fontFamily) : ContestoSito.config.fonts.webStack,
+            fontFamily: opts.fontFamily ? systemFontWebStack(opts.fontFamily) : bodyStack(ContestoSito.config.fonts),
             ratio: opts.ratio ?? '4:3',
             maxWidth: opts.maxWidth ?? 1000,
             lineHeight: opts.lineHeight ?? 1.4,
