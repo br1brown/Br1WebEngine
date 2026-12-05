@@ -136,7 +136,9 @@ export class PreviewBuilder {
     // CARD TESTUALE
     // =========================================================
 
-    /** Il font del sito (`font.principale`), o Liberation se il design system non ne sceglie uno. */
+    /** Il font del sito (`font.principale`), o Liberation se il design system non ne sceglie uno: nel browser in quel caso
+     *  vale il font di sistema di chi legge, che il server non conosce. È anche il ripiego di ogni og:image per i glifi
+     *  che il font scelto non ha. */
     static fontPrincipale(): ResolvedFontChoice {
         return ContestoSito.config.aspetto.font.principale ?? SystemFont.Liberation;
     }
@@ -144,13 +146,16 @@ export class PreviewBuilder {
     /** Misura nel font `font`, col motore che poi disegna: il testo misurato è quello che si vede. */
     private static measureIn(font: ResolvedFontChoice): MeasureFn {
         PreviewBuilder.ensureFonts();
-        return canvasMeasureFor(font);
+        return canvasMeasureFor(font, PreviewBuilder.fontPrincipale());
     }
 
     /** I font delle og:image, registrati alla prima anteprima se l'avvio non l'ha già fatto (`server.ts` li registra e
      *  ne controlla l'esito prima di ascoltare; in sviluppo con `ng serve` il server non passa di lì). */
     static ensureFonts(): ReturnType<typeof registerCanvasFonts> {
-        return registerCanvasFonts(ContestoSito.config.fonts.customFonts, customFontFacePath);
+        // I SystemFont del design system, più Liberation se è il font delle og:image perché il sito non sceglie un principale.
+        const principale = PreviewBuilder.fontPrincipale();
+        const systemFonts = typeof principale === 'string' ? [...ContestoSito.config.fonts.systemFonts, principale] : ContestoSito.config.fonts.systemFonts;
+        return registerCanvasFonts(systemFonts, ContestoSito.config.fonts.customFonts, customFontFacePath);
     }
 
     /** Disegna `ops` (sopra `images`) su un canvas `width`×`height` trasparente, nel font `font`, e ne restituisce i pixel. */
@@ -159,7 +164,7 @@ export class PreviewBuilder {
         const canvas = createCanvas(width, height);
         const ctx = canvas.getContext('2d');
         for (const image of images) ctx.drawImage(await loadImage(image.data), image.x, image.y, image.size, image.size);
-        paintOps(ctx as unknown as DrawContext, ops, canvasFontFor(font));
+        paintOps(ctx as unknown as DrawContext, ops, canvasFontFor(font, PreviewBuilder.fontPrincipale()));
         return { data: Buffer.from(ctx.getImageData(0, 0, width, height).data.buffer), width, height };
     }
 

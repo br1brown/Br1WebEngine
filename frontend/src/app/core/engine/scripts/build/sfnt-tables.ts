@@ -1,6 +1,6 @@
 import { brotliDecompressSync, inflateSync } from 'node:zlib';
 
-/** Lettura delle tabelle di un file di font (TTF/OTF, WOFF, WOFF2), senza dipendenze native: head, hhea e OS/2 per il
+/** Lettura delle tabelle di un file di font (TTF/OTF, WOFF, WOFF2), senza dipendenze native: head e hhea per il
  *  fallback CSS anti-CLS (`font-fallback-metrics.ts`, a build-time), name e OS/2 per l'identità di un file
  *  (`fontIdentity`, controllo dei `SystemFont` nel build dell'immagine). Le og:image non ne hanno bisogno, misurano col
  *  motore che le disegna (`server/canvas-fonts.ts`). */

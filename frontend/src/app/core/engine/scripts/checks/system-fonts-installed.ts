@@ -36,7 +36,7 @@ for (const face of expected) {
     }
 }
 
-const { registered, failures: notRegistered } = registerCanvasFonts([], file => file);
+const { registered, failures: notRegistered } = registerCanvasFonts(Object.values(SystemFont), [], file => file);
 failures.push(...notRegistered);
 
 if (failures.length > 0) {

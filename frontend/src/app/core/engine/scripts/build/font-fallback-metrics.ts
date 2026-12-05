@@ -1,36 +1,59 @@
 import { existsSync, readFileSync } from 'node:fs';
+import { createCanvas, GlobalFonts } from '@napi-rs/canvas';
 import { readTables } from './sfnt-tables';
-import { closestFace, SYSTEM_FONTS, SystemFont, type AppFontConfig } from '../../font-system';
+import { closestFace, SYSTEM_FONTS, type AppFontConfig } from '../../font-system';
 import { customFontFacePath } from '../../server/font-paths';
 
-/** Fallback font metric-compatibile (`size-adjust`/`ascent-override`/…): evita il salto di riga (CLS)
- *  quando il font self-hosted arriva dopo il fallback di `font-display: swap`. `null` se le tabelle
- *  mancano o danno numeri implausibili — mai un valore sbagliato. */
+/** Fallback font metric-compatibile (`size-adjust`/`ascent-override`/…): evita il salto di riga (CLS) quando il font
+ *  self-hosted arriva dopo il ripiego di `font-display: swap`. Il ripiego è un font che il visitatore ha già (Arial,
+ *  Times New Roman, Courier New), quindi le sue misure sono costanti qui sotto, non un file da installare: il build
+ *  legge soltanto il font vero. `null` se il file manca o dà numeri implausibili — mai un valore sbagliato. */
 
-/** Metriche verticali/orizzontali lette da head/hhea/OS2. `xAvgCharWidth` null se OS/2 manca
- *  (rarissimo per un font da web: niente `size-adjust` in quel caso, non un calcolo alla cieca). */
-interface RawFontMetrics {
-    unitsPerEm: number;
+type Generic = 'sans-serif' | 'serif' | 'monospace';
+
+/** Misure verticali in unità dell'em (hhea, divise per unitsPerEm) e larghezza media di un carattere di `CAMPIONE`, in em. */
+interface FontMetrics {
     ascent: number;
-    descent: number; // hhea: negativo (sotto la baseline)
+    descent: number; // positivo: la profondità sotto la baseline
     lineGap: number;
-    xAvgCharWidth: number | null;
+    charWidth: number;
 }
 
-/** Legge head.unitsPerEm, hhea.ascender/descender/lineGap e OS/2.xAvgCharWidth (`sfnt-tables.ts`): non serve
- *  l'advance per-glifo, solo i quattro numeri per il calcolo sotto. */
-function readRawMetrics(file: string): RawFontMetrics {
+/** Il testo su cui si misura la larghezza media: prosa mista (italiano e inglese, cifre, punteggiatura), perché il
+ *  confronto conta sul testo che il sito mostra. Una media sull'intero repertorio di glifi del file (`OS/2.xAvgCharWidth`)
+ *  dipende da quanti simboli e alfabeti il font porta, non da quanto è largo il testo. */
+const CAMPIONE = 'Il testo di ripiego occupa lo stesso spazio del font vero: the quick brown fox jumps over the lazy dog, 0123456789.';
+
+/** I font di ripiego per genere: le misure di Arial, Times New Roman e Courier New (hhea su 2048 unità e larghezza media
+ *  di `CAMPIONE`, misurate sui Liberation, che ne copiano le metriche glifo per glifo) e i nomi da chiedere a `local()`
+ *  nell'ordine in cui li ha chi legge: Windows/macOS/iOS, poi Linux, poi ChromeOS. Cambiando `CAMPIONE` le tre
+ *  `charWidth` vanno rimisurate. */
+const RIPIEGO: Record<Generic, FontMetrics & { local: readonly string[] }> = {
+    'sans-serif': { ascent: 1854 / 2048, descent: 434 / 2048, lineGap: 67 / 2048, charWidth: 0.43794, local: ['Arial', 'Liberation Sans', 'Arimo'] },
+    serif: { ascent: 1825 / 2048, descent: 443 / 2048, lineGap: 87 / 2048, charWidth: 0.39992, local: ['Times New Roman', 'Liberation Serif', 'Tinos'] },
+    monospace: { ascent: 1705 / 2048, descent: 615 / 2048, lineGap: 0, charWidth: 0.60010, local: ['Courier New', 'Liberation Mono', 'Cousine'] },
+};
+
+let misure = 0;
+
+/** Misure del font vero: le verticali da head/hhea (`sfnt-tables.ts`), la larghezza media misurando `CAMPIONE` col
+ *  motore delle og:image (`@napi-rs/canvas`), sotto un nome interno che nessun font installato porta. */
+function readMetrics(file: string): FontMetrics {
     const { b, table } = readTables(readFileSync(file));
     const head = table['head'];
     const hhea = table['hhea'];
-    if (head == null || hhea == null) throw new Error('font: tabella head/hhea mancante');
-    const os2 = table['OS/2'];
+    if (head == null || hhea == null) throw new Error('tabella head/hhea mancante');
+    const unitsPerEm = b.readUInt16BE(head + 18);
+    if (unitsPerEm <= 0) throw new Error('unitsPerEm non valido');
+    const family = `br1-metrica-${++misure}`;   // un nome per file: due file sotto la stessa famiglia si contenderebbero la scelta
+    if (GlobalFonts.registerFromPath(file, family) === null) throw new Error('il file non si apre');
+    const ctx = createCanvas(1, 1).getContext('2d');
+    ctx.font = `1000px "${family}"`;
     return {
-        unitsPerEm: b.readUInt16BE(head + 18),
-        ascent: b.readInt16BE(hhea + 4),
-        descent: b.readInt16BE(hhea + 6),
-        lineGap: b.readInt16BE(hhea + 8),
-        xAvgCharWidth: os2 != null ? b.readInt16BE(os2 + 2) : null,
+        ascent: b.readInt16BE(hhea + 4) / unitsPerEm,
+        descent: Math.abs(b.readInt16BE(hhea + 6)) / unitsPerEm,
+        lineGap: b.readInt16BE(hhea + 8) / unitsPerEm,
+        charWidth: ctx.measureText(CAMPIONE).width / 1000 / [...CAMPIONE].length,
     };
 }
 
@@ -42,23 +65,15 @@ interface FontFallbackOverride {
     sizeAdjust: string;
 }
 
-/** Riproporziona ascent/descent/lineGap del font vero sull'em square scalato da `size-adjust` (non
- *  sull'`unitsPerEm` nudo): è quello scaling a rendere il confronto con `fallback` valido. `null` se
- *  manca `xAvgCharWidth` o i numeri escono dal range plausibile per un font reale. */
-function computeOverride(target: RawFontMetrics, fallback: RawFontMetrics): FontFallbackOverride | null {
-    if (target.xAvgCharWidth == null || fallback.xAvgCharWidth == null) return null;
-    if (target.xAvgCharWidth <= 0 || fallback.xAvgCharWidth <= 0 || target.unitsPerEm <= 0 || fallback.unitsPerEm <= 0) return null;
+/** `size-adjust` porta il ripiego alla larghezza del font vero; le misure verticali del font vero si riproporzionano
+ *  sull'em così scalato. `null` se i numeri escono dal range plausibile per un font reale. */
+function computeOverride(target: FontMetrics, fallback: FontMetrics): FontFallbackOverride | null {
+    const sizeAdjust = target.charWidth / fallback.charWidth;
+    const ascentOverride = target.ascent / sizeAdjust;
+    const descentOverride = target.descent / sizeAdjust;
+    const lineGapOverride = target.lineGap / sizeAdjust;
 
-    const targetXAvgRatio = target.xAvgCharWidth / target.unitsPerEm;
-    const fallbackXAvgRatio = fallback.xAvgCharWidth / fallback.unitsPerEm;
-    const sizeAdjust = targetXAvgRatio / fallbackXAvgRatio;
-    const adjustedEmSquare = target.unitsPerEm * sizeAdjust;
-    const ascentOverride = target.ascent / adjustedEmSquare;
-    const descentOverride = Math.abs(target.descent) / adjustedEmSquare;
-    const lineGapOverride = target.lineGap / adjustedEmSquare;
-
-    // Backstop di insensatezza, non un
-    // filtro sul buon gusto tipografico: qualunque font reale sta ben dentro questi margini.
+    // Backstop di insensatezza, non un filtro sul buon gusto tipografico: qualunque font reale sta ben dentro questi margini.
     if (!(sizeAdjust > 0.5 && sizeAdjust < 2)) return null;
     if (!(ascentOverride > 0.5 && ascentOverride < 1.3)) return null;
     if (!(descentOverride > 0 && descentOverride < 0.6)) return null;
@@ -68,78 +83,41 @@ function computeOverride(target: RawFontMetrics, fallback: RawFontMetrics): Font
     return { ascentOverride: pct(ascentOverride), descentOverride: pct(descentOverride), lineGapOverride: pct(lineGapOverride), sizeAdjust: pct(sizeAdjust) };
 }
 
-/** Fallback scelto per genere. Un `CustomFontDef` in `font.principale` non dichiara il genere: sans-serif,
- *  come `describe()` in font-system.ts. */
-const FALLBACK_BY_GENERIC: Record<'sans-serif' | 'serif' | 'monospace', SystemFont> = {
-    'sans-serif': SystemFont.Liberation,
-    serif: SystemFont.LiberationSerif,
-    monospace: SystemFont.LiberationMono,
-};
-
 /** Dati per la `@font-face` di fallback e per lo stack CSS che la referenzia (`theme-scss.ts`). */
 interface FontFallbackTheme extends FontFallbackOverride {
     /** Family del font vero, per inserire `fallbackFamily` subito dopo nello stack CSS. */
     targetFamily: string;
     /** Nome sintetico della `@font-face` di fallback (mai una family reale: evita collisioni). */
     fallbackFamily: string;
-    /** Valore di `src` della `@font-face`: `local()` sui font con le stesse metriche del Liberation misurato, nell'ordine
-     *  in cui li ha chi legge. Le metriche si calcolano sul file Liberation del container, ma il fallback gira sulla
-     *  macchina del visitatore, dove Liberation di norma non c'è: Arial/Times New Roman/Courier New (Windows, macOS,
-     *  iOS) e Arimo/Tinos/Cousine (ChromeOS) sono metric-compatibili per costruzione, quindi gli override valgono uguale. */
+    /** Valore di `src`: un `local()` per ogni font di `RIPIEGO` del genere. */
     src: string;
 }
 
-/** Font locali metric-compatibili col Liberation di ogni genere, in ordine di diffusione. */
-const LOCAL_BY_GENERIC: Record<'sans-serif' | 'serif' | 'monospace', readonly string[]> = {
-    'sans-serif': ['Arial', 'Liberation Sans', 'Arimo'],
-    serif: ['Times New Roman', 'Liberation Serif', 'Tinos'],
-    monospace: ['Courier New', 'Liberation Mono', 'Cousine'],
-};
-
-/** Nome sintetico della `@font-face` di fallback per una family — unica convenzione, usata sia qui
- *  sia da chi la referenzia nello stack. */
-function fallbackFamilyName(family: string): string {
-    return `${family} Fallback`;
-}
-
-/** Fallback solo per `font.principale` (non `font.aggiuntivi`, mai garantiti attivi). `null` se non
- *  self-hosted, file assente, o metriche non lette/implausibili — mai un errore che ferma `generate:statics`. */
+/** Fallback solo per `font.principale`, l'unico usato su ogni pagina. Un `CustomFontDef` non dichiara il genere:
+ *  sans-serif, come in `describe()` di font-system.ts. `null` se non self-hosted, file assente, o metriche non
+ *  lette/implausibili — mai un errore che ferma `generate:statics`. */
 export function buildFontFallback(config: AppFontConfig): FontFallbackTheme | null {
     const choice = config.principale;
     if (choice == null) return null;
 
-    let targetFamily: string;
-    let generic: 'sans-serif' | 'serif' | 'monospace';
-    let targetFile: string;
-    if (typeof choice === 'string') {
-        const def = SYSTEM_FONTS[choice];
-        const face = closestFace(def.faces, 400);
-        if (!face) return null;
-        targetFamily = def.family;
-        generic = def.generic;
-        targetFile = face.file;
-    } else {
-        const face = closestFace(choice.faces, 400);
-        if (!face) return null;
-        targetFamily = choice.family;
-        generic = 'sans-serif';
-        targetFile = customFontFacePath(face.file);
-    }
+    const system = typeof choice === 'string' ? SYSTEM_FONTS[choice] : null;
+    const font = system ?? (typeof choice === 'string' ? null : choice);
+    const face = font ? closestFace(font.faces, 400) : undefined;
+    if (!font || !face) return null;
+    const targetFamily = font.family;
+    const generic: Generic = system ? system.generic : 'sans-serif';
+    const targetFile = system ? face.file : customFontFacePath(face.file);
+    const ripiego = RIPIEGO[generic];
 
-    const fallbackDef = SYSTEM_FONTS[FALLBACK_BY_GENERIC[generic]];
-    const fallbackFace = closestFace(fallbackDef.faces, 400)!; // i Liberation del catalogo hanno sempre le 4 facce
-    const fallbackFile = fallbackFace.file;
-
-    // Font vero uguale al fallback (font.principale è già un Liberation): l'override risulterebbe
-    // 100%/identico, corretto ma inutile — via prima del parsing.
-    if (targetFile === fallbackFile) return null;
-    if (!existsSync(targetFile) || !existsSync(fallbackFile)) return null;
+    // Il font vero è già il ripiego (un Liberation, o lo stesso Arial): l'override sarebbe 100%, inutile.
+    if (ripiego.local.includes(targetFamily)) return null;
+    if (!existsSync(targetFile)) return null;
 
     try {
-        const override = computeOverride(readRawMetrics(targetFile), readRawMetrics(fallbackFile));
+        const override = computeOverride(readMetrics(targetFile), ripiego);
         if (!override) return null;
-        const src = LOCAL_BY_GENERIC[generic].map(nome => `local("${nome}")`).join(', ');
-        return { targetFamily, fallbackFamily: fallbackFamilyName(targetFamily), src, ...override };
+        const src = ripiego.local.map(nome => `local("${nome}")`).join(', ');
+        return { targetFamily, fallbackFamily: `${targetFamily} Fallback`, src, ...override };
     } catch (err) {
         console.warn(`[font-fallback] "${targetFamily}": metriche non calcolabili, nessun fallback metric-matched (font-display: swap resta attivo): ${(err as Error).message}`);
         return null;
