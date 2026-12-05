@@ -20,7 +20,7 @@
 @if theme.$theme-font-fallback != null {
     @font-face {
         font-family: lib.required(theme.$theme-font-fallback, 'family');
-        src: local(lib.required(theme.$theme-font-fallback, 'localName'));
+        src: #{lib.required(theme.$theme-font-fallback, 'src')};
         ascent-override: lib.required(theme.$theme-font-fallback, 'ascentOverride');
         descent-override: lib.required(theme.$theme-font-fallback, 'descentOverride');
         line-gap-override: lib.required(theme.$theme-font-fallback, 'lineGapOverride');

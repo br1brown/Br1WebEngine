@@ -179,11 +179,11 @@ export function buildThemeScss(p: PaletteTokens, cfg: ThemeScssConfig): string {
         `$theme-static: ${sassMap(staticVars.map(([k, v]) => [k, sassString(v)]))};`,
         `$theme-fonts: ${themeFonts};`,
         `$theme-font-faces: (${faces.length ? faces.join(', ') + ',' : ''});`,
-        // family/localName vanno quotati (stringhe CSS), i quattro descrittori NO: sassString() li
+        // family va quotata (stringa CSS); src è già CSS e si interpola senza virgolette; i quattro descrittori NO: sassString() li
         // renderebbe `"99.36%"`, stringa non valida per una proprietà <percentage> e ignorata in silenzio dal browser.
         `$theme-font-fallback: ${fontFallback ? sassMap([
             ['family', sassString(fontFallback.fallbackFamily)],
-            ['localName', sassString(fontFallback.localName)],
+            ['src', sassString(fontFallback.src)],
             ['ascentOverride', fontFallback.ascentOverride],
             ['descentOverride', fontFallback.descentOverride],
             ['lineGapOverride', fontFallback.lineGapOverride],

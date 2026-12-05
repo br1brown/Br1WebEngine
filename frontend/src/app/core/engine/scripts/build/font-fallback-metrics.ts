@@ -82,10 +82,19 @@ interface FontFallbackTheme extends FontFallbackOverride {
     targetFamily: string;
     /** Nome sintetico della `@font-face` di fallback (mai una family reale: evita collisioni). */
     fallbackFamily: string;
-    /** Family che `local()` deve trovare — sempre uno dei Liberation, sempre installato (stesso
-     *  pacchetto Alpine di ogni font del catalogo). */
-    localName: string;
+    /** Valore di `src` della `@font-face`: `local()` sui font con le stesse metriche del Liberation misurato, nell'ordine
+     *  in cui li ha chi legge. Le metriche si calcolano sul file Liberation del container, ma il fallback gira sulla
+     *  macchina del visitatore, dove Liberation di norma non c'è: Arial/Times New Roman/Courier New (Windows, macOS,
+     *  iOS) e Arimo/Tinos/Cousine (ChromeOS) sono metric-compatibili per costruzione, quindi gli override valgono uguale. */
+    src: string;
 }
+
+/** Font locali metric-compatibili col Liberation di ogni genere, in ordine di diffusione. */
+const LOCAL_BY_GENERIC: Record<'sans-serif' | 'serif' | 'monospace', readonly string[]> = {
+    'sans-serif': ['Arial', 'Liberation Sans', 'Arimo'],
+    serif: ['Times New Roman', 'Liberation Serif', 'Tinos'],
+    monospace: ['Courier New', 'Liberation Mono', 'Cousine'],
+};
 
 /** Nome sintetico della `@font-face` di fallback per una family — unica convenzione, usata sia qui
  *  sia da chi la referenzia nello stack. */
@@ -129,7 +138,8 @@ export function buildFontFallback(config: AppFontConfig): FontFallbackTheme | nu
     try {
         const override = computeOverride(readRawMetrics(targetFile), readRawMetrics(fallbackFile));
         if (!override) return null;
-        return { targetFamily, fallbackFamily: fallbackFamilyName(targetFamily), localName: fallbackDef.family, ...override };
+        const src = LOCAL_BY_GENERIC[generic].map(nome => `local("${nome}")`).join(', ');
+        return { targetFamily, fallbackFamily: fallbackFamilyName(targetFamily), src, ...override };
     } catch (err) {
         console.warn(`[font-fallback] "${targetFamily}": metriche non calcolabili, nessun fallback metric-matched (font-display: swap resta attivo): ${(err as Error).message}`);
         return null;
